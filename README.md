@@ -1,0 +1,178 @@
+# Stepthrough AI tools directory: MCP server
+
+A small remote MCP server that lets an AI agent submit an AI tool to the free, hand-reviewed
+[Stepthrough AI tools directory](https://ynteractive.com/content/ai-tools), check whether a tool is listed, and get
+the exact category names.
+
+- **Endpoint:** `https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp`
+- **Transport:** Streamable HTTP (stateless JSON answers; no SSE stream, so `GET` returns 405)
+- **Auth:** none. No key, no account, free.
+- **Tools:** `submit_tool`, `check_status`, `list_categories`
+- **Prefer a form?** People can use [ynteractive.com/content/ai-tools/submit](https://ynteractive.com/content/ai-tools/submit).
+  The plain HTTP API is documented at [ynteractive.com/content/ai-tools/submit-api](https://ynteractive.com/content/ai-tools/submit-api).
+
+Every submission is reviewed by a person. We email the contact address, usually within a day or two, and a free
+listing goes live only after the maker replies to that email. We never list gambling, crypto or adult tools.
+
+## Connect
+
+### Claude Code
+
+```bash
+claude mcp add --transport http stepthrough https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp
+```
+
+### Claude Desktop / claude.ai
+
+Settings > Connectors > Add custom connector, then paste the endpoint URL. No OAuth or key is needed.
+
+Or, in `claude_desktop_config.json`, through the `mcp-remote` bridge:
+
+```json
+{
+  "mcpServers": {
+    "stepthrough": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp"]
+    }
+  }
+}
+```
+
+### Cursor
+
+`~/.cursor/mcp.json` (or `.cursor/mcp.json` in a project):
+
+```json
+{
+  "mcpServers": {
+    "stepthrough": {
+      "url": "https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp"
+    }
+  }
+}
+```
+
+### VS Code (Copilot agent mode)
+
+`.vscode/mcp.json`:
+
+```json
+{
+  "servers": {
+    "stepthrough": {
+      "type": "http",
+      "url": "https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp"
+    }
+  }
+}
+```
+
+### Windsurf
+
+`~/.codeium/windsurf/mcp_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "stepthrough": {
+      "serverUrl": "https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp"
+    }
+  }
+}
+```
+
+### Any other client
+
+Point any MCP client that supports Streamable HTTP at the endpoint URL. Clients that only speak stdio can use
+`npx -y mcp-remote <endpoint>`.
+
+## Tools
+
+All three tools return JSON in `structuredContent` (and the same JSON as text in `content`). `isError` is true when
+`ok` is false.
+
+### `submit_tool`
+
+Submit one AI tool for a free listing. Call it with `dry_run: true` first, fix any problems, then call it again without
+`dry_run`.
+
+| Input | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `tool_name` | string | yes | 1-120 characters |
+| `website_url` | string | yes | The tool's official site, `https://...` |
+| `email` | string | yes | Contact at the maker (or the listing service submitting for them); we reply there |
+| `description` | string | yes | 1-300 characters: one line on what the tool does for someone at work |
+| `category` | string | no | One of the names from `list_categories`; default `Other` |
+| `use_case` | string | no | Up to 1000 characters: a work task you would like the free lesson to teach |
+| `contact_name` | string | no | The maker's name |
+| `phone` | string | no | Never shared or sold |
+| `via` | string | no | The agent or service submitting, for example `Claude` |
+| `dry_run` | boolean | no | `true` = validate only; nothing is stored and no email is sent |
+
+Output: `ok`, `status` (`valid` for a dry run, `received`, or `duplicate` if we already have the site from the last 90
+days), `message`, `review` (what happens next), `expected_listing_page`, and for a stored submission `submission_id`
+and `check_status`. A failed check returns `ok: false`, `error`, `problems` (a list) and `http_status`.
+
+Limits: 3 submissions an hour per email address, 25 a day per company email domain, 20 an hour and 60 a day per IP.
+
+### `check_status`
+
+| Input | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `website_url` | string | yes | The tool's website |
+| `email` | string | no | The email used to submit; needed to see the review stage |
+
+Output: `ok`, `website`, `listed` (true/false), `listing_url` and `listed_as` when listed, and `submission`: either a
+note, or `{ submission_id, submitted, stage }` when the email matches a submission. Without the matching email nothing
+about a submission is shown.
+
+### `list_categories`
+
+No inputs. Output: `ok` and `categories`, a list of `{ name, page }`, for example
+`{ "name": "Sales & CRM", "page": "https://ynteractive.com/content/ai-tools/sales-crm" }`.
+
+## Example call
+
+```bash
+# 1. List the tools
+curl -s https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp \
+  -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+
+# 2. Dry run a submission (nothing is stored)
+curl -s https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp \
+  -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"submit_tool","arguments":{
+        "tool_name":"Example Tool","website_url":"https://example.com","email":"founder@example.com",
+        "description":"Drafts follow-up emails from meeting notes","category":"Email & inbox","dry_run":true}}}'
+```
+
+The dry run answers:
+
+```json
+{ "ok": true, "dry_run": true, "status": "valid",
+  "message": "Valid. Nothing was stored and no email was sent. Send the same request without dry_run to submit." }
+```
+
+Send the same call without `"dry_run":true` to submit for real.
+
+## Source
+
+`supabase/functions/` holds the Deno source of the live Supabase Edge Functions:
+
+- `mcp/index.ts`: the MCP server (JSON-RPC 2.0 over Streamable HTTP)
+- `submit-tool/handler.ts`: the shared validation, dedupe and rate limits (also behind the plain HTTP submit API)
+- `_shared/`: category list and small helpers. `_shared/ops/*` are trimmed copies of private helper modules.
+
+To run your own copy, create a `tool_submissions` table, then
+`supabase functions deploy mcp --no-verify-jwt`. The service role key comes from the Supabase function environment and
+is never stored in this repo.
+
+## Registry
+
+`server.json` follows the official MCP registry format (`io.github.rbreen983/stepthrough-mcp`).
+
+## License
+
+MIT

@@ -1,0 +1,222 @@
+// mcp: a small remote MCP server (Streamable HTTP, stateless JSON answers) for the Stepthrough AI tools directory
+//
+//   URL: https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp   (POST JSON-RPC 2.0; no key, no account)
+//   Tools:
+//     submit_tool      the same checks and row as POST /functions/v1/submit-tool (handler.ts is shared), from_page 'mcp'
+//     check_status     is a website listed in the directory (public), and, with the submitter's email, where its
+//                      submission is in review. Without the matching email nothing about a submission is shown.
+//     list_categories  the exact category names submit_tool accepts, with each category page
+//
+// Stateless: no sessions, no SSE stream (GET answers 405, as the spec allows). Notifications get 202.
+// Deploy: supabase functions deploy mcp --no-verify-jwt (public). Redeploy it whenever submit-tool/handler.ts changes.
+import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
+import { db, hostOf } from "../_shared/ops/core.ts";
+import { CATEGORIES, CATEGORY_NAMES, DIRECTORY, SITE } from "../_shared/ai-tool-categories.ts";
+import { handleSubmit, NEXT_STEPS } from "../submit-tool/handler.ts";
+
+const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const SERVER = { name: "stepthrough-ai-tools-directory", title: "Stepthrough AI tools directory", version: "1.0.0", websiteUrl: SITE + "/content/ai-tools/submit-api" };
+const INSTRUCTIONS = "Submit AI tools to the free, hand-reviewed Stepthrough AI tools directory (" + DIRECTORY + "). " +
+  "Call submit_tool with dry_run true first, fix any problems, then call it again without dry_run. One tool per call. " +
+  "Use list_categories for the exact category names. After submitting, tell the maker: " + NEXT_STEPS +
+  " Use check_status with the website and the same email to see where it is.";
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
+  "Access-Control-Allow-Headers": "content-type, accept, authorization, apikey, x-client-info, mcp-session-id, mcp-protocol-version, last-event-id",
+  "Access-Control-Expose-Headers": "mcp-session-id",
+};
+// 202 for notifications: an empty body with Content-Length 0 (a null body went out chunked and never closed via the gateway).
+const accepted = () => new Response("", { status: 202, headers: { ...CORS, "Content-Length": "0", "Content-Type": "application/json" } });
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" } });
+
+const SUBMIT_SCHEMA = {
+  type: "object",
+  required: ["tool_name", "website_url", "email", "description"],
+  properties: {
+    tool_name: { type: "string", minLength: 1, maxLength: 120, description: "The tool's name" },
+    website_url: { type: "string", maxLength: 300, description: "The tool's official site, starting with https://" },
+    email: { type: "string", maxLength: 254, description: "Contact email at the maker (or the listing service submitting for them); we reply there" },
+    description: { type: "string", minLength: 1, maxLength: 300, description: "One line on what the tool does for someone at work" },
+    category: { type: "string", enum: CATEGORY_NAMES, description: "The directory category for the job the tool does (default Other)" },
+    use_case: { type: "string", maxLength: 1000, description: "Optional: a work task you would like the free lesson to teach" },
+    contact_name: { type: "string", maxLength: 120, description: "Optional: the maker's name" },
+    phone: { type: "string", maxLength: 30, description: "Optional phone to reach the maker about the listing; never shared or sold" },
+    via: { type: "string", maxLength: 100, description: "The agent or service submitting, for example 'ChatGPT agent' or 'Claude'" },
+    dry_run: { type: "boolean", description: "true = validate only, nothing stored and no email sent. Send a dry run first." },
+  },
+  additionalProperties: false,
+};
+const RESULT_SCHEMA = { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] };
+
+const TOOLS = [
+  {
+    name: "submit_tool",
+    title: "Submit an AI tool to the Stepthrough directory",
+    description: "Submit one AI tool for a free, hand-reviewed listing in the Stepthrough AI tools directory. Free, no key, no account. " +
+      "Call with dry_run true first; if ok, call again without it. Returns ok, status (received | duplicate | valid), submission_id, " +
+      "review (what happens next) and expected_listing_page. We never list gambling, crypto or adult tools.",
+    inputSchema: SUBMIT_SCHEMA,
+    outputSchema: RESULT_SCHEMA,
+    annotations: { title: "Submit an AI tool", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  },
+  {
+    name: "check_status",
+    title: "Check a tool's listing and review status",
+    description: "Check whether a website is listed in the Stepthrough AI tools directory (with its listing URL). " +
+      "Add the email used to submit it to also see where the submission is in review.",
+    inputSchema: {
+      type: "object", required: ["website_url"], additionalProperties: false,
+      properties: {
+        website_url: { type: "string", maxLength: 300, description: "The tool's website (https://yourtool.com)" },
+        email: { type: "string", maxLength: 254, description: "Optional: the email used to submit; needed to see the review status" },
+      },
+    },
+    outputSchema: RESULT_SCHEMA,
+    annotations: { title: "Check status", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  },
+  {
+    name: "list_categories",
+    title: "List the directory categories",
+    description: "The exact category names submit_tool accepts, each with its directory page.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    outputSchema: RESULT_SCHEMA,
+    annotations: { title: "List categories", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+];
+
+// ---- the live directory (cards by host), cached for 15 minutes per instance
+type Card = { slug: string; cat: string; name: string; url: string };
+let dirCache: { at: number; byHost: Map<string, Card> } | null = null;
+async function directory(): Promise<Map<string, Card>> {
+  if (dirCache && Date.now() - dirCache.at < 15 * 60000) return dirCache.byHost;
+  const r = await fetch(DIRECTORY, { signal: AbortSignal.timeout(20000), headers: { "User-Agent": "stepthrough-mcp" } });
+  if (!r.ok) throw new Error("directory " + r.status);
+  const html = await r.text();
+  const byHost = new Map<string, Card>();
+  const re = /<div class="tcat-head" id="([a-z0-9-]+)"|<li class="tool" id="tool-([a-z0-9-]+)"[\s\S]*?<a class="tname" href="([^"]+)"[^>]*>([^<]+)<\/a>/g;
+  let m: RegExpExecArray | null, cat = "";
+  while ((m = re.exec(html))) {
+    if (m[1]) { cat = m[1]; continue; }
+    if (!cat) continue;
+    const h = hostOf(m[3].replace(/&amp;/g, "&"));
+    if (h && !byHost.has(h)) byHost.set(h, { slug: m[2], cat, name: m[4].replace(/&amp;/g, "&").replace(/&#39;|&#x27;/g, "'").trim(), url: m[3] });
+  }
+  if (byHost.size < 500) throw new Error("directory parse looks wrong (" + byHost.size + " cards)");
+  dirCache = { at: Date.now(), byHost };
+  return byHost;
+}
+
+const STAGE: Record<string, string> = {
+  new: "received, waiting for review",
+  queued: "reviewed; we are preparing our email to the maker",
+  building: "reviewed; we are preparing our email to the maker",
+  built: "reviewed; we are preparing our email to the maker",
+  replied: "reviewed; we emailed the maker. The listing goes live after the maker replies to that email",
+  skipped: "reviewed; not added to the directory for now",
+};
+
+async function checkStatus(args: Record<string, unknown>) {
+  let url = String(args.website_url ?? "").trim().slice(0, 300);
+  if (url && !/^https?:\/\//i.test(url)) url = "https://" + url;
+  const host = hostOf(url);
+  if (!host || !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host)) return { ok: false, error: "website_url must be the tool's website, like https://yourtool.com" };
+  const out: Record<string, unknown> = { ok: true, website: host };
+  try {
+    const card = (await directory()).get(host);
+    out.listed = !!card;
+    if (card) { out.listing_url = DIRECTORY + "/" + card.cat + "#tool-" + card.slug; out.listed_as = card.name; }
+  } catch (e) { out.listed = null; out.listed_error = "Could not read the directory just now: " + (e as Error).message; }
+  const email = String(args.email ?? "").trim().toLowerCase().slice(0, 254);
+  if (!email) {
+    out.submission = "Send the email used to submit to see the review status.";
+    return out;
+  }
+  const { data, error } = await db().from("tool_submissions").select("id,created_at,status,email")
+    .or(`website_url.ilike.%//${host}%,website_url.ilike.%//www.${host}%`).order("created_at", { ascending: false }).limit(10);
+  if (error) return { ...out, submission: "Could not check right now, please retry in a minute." };
+  const mine = (data || []).find((r) => String(r.email || "").toLowerCase() === email);
+  if (!mine) out.submission = out.listed ? "Listed. No submission from this email address on file." : "No submission from this email address for " + host + ". Use submit_tool to submit it.";
+  else out.submission = { submission_id: mine.id, submitted: String(mine.created_at).slice(0, 10), stage: STAGE[mine.status] || "in review" };
+  return out;
+}
+
+async function submitTool(args: Record<string, unknown>, req: Request) {
+  const body = { ...args };
+  if (!body.via) body.via = "MCP client";
+  const ua = (req.headers.get("user-agent") || "").slice(0, 250);
+  const headers = new Headers({ "content-type": "application/json", "user-agent": ("mcp " + ua).trim() });
+  for (const h of ["cf-connecting-ip", "x-forwarded-for", "x-real-ip"]) { const v = req.headers.get(h); if (v) headers.set(h, v); }
+  const r = await handleSubmit(new Request("https://internal/submit-tool", { method: "POST", headers, body: JSON.stringify(body) }), { fromPage: "mcp" });
+  const j = await r.json().catch(() => ({ ok: false, error: "No answer from the submit step (HTTP " + r.status + ")" }));
+  if (j && typeof j === "object" && j.ok === false) j.http_status = r.status;
+  return j as Record<string, unknown>;
+}
+
+async function callTool(name: string, args: Record<string, unknown>, req: Request) {
+  let result: Record<string, unknown>;
+  if (name === "submit_tool") result = await submitTool(args, req);
+  else if (name === "check_status") result = await checkStatus(args);
+  else if (name === "list_categories") result = { ok: true, categories: CATEGORIES.map((c) => ({ name: c.name, page: c.slug ? DIRECTORY + "/" + c.slug : DIRECTORY })) };
+  else return null;
+  return { content: [{ type: "text", text: JSON.stringify(result, null, 1) }], structuredContent: result, isError: result.ok === false };
+}
+
+type Rpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
+const rpcErr = (id: unknown, code: number, message: string) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
+
+async function handle(msg: Rpc, req: Request): Promise<unknown | null> {
+  if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
+    return msg && "id" in msg && !("result" in msg || "error" in msg) ? rpcErr(msg.id, -32600, "Invalid request") : null;
+  }
+  const isNote = !("id" in msg) || msg.id === undefined;
+  const p = msg.params || {};
+  let result: unknown;
+  switch (msg.method) {
+    case "initialize": {
+      const asked = String(p.protocolVersion || "");
+      result = { protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0], capabilities: { tools: { listChanged: false } }, serverInfo: SERVER, instructions: INSTRUCTIONS };
+      break;
+    }
+    case "ping": result = {}; break;
+    case "tools/list": result = { tools: TOOLS }; break;
+    case "tools/call": {
+      const name = String(p.name || "");
+      const args = (p.arguments && typeof p.arguments === "object" ? p.arguments : {}) as Record<string, unknown>;
+      const r = await callTool(name, args, req);
+      if (!r) return isNote ? null : rpcErr(msg.id, -32602, "Unknown tool: " + name + ". Tools: submit_tool, check_status, list_categories");
+      result = r;
+      break;
+    }
+    case "resources/list": result = { resources: [] }; break;
+    case "prompts/list": result = { prompts: [] }; break;
+    default:
+      if (isNote) return null; // notifications/initialized, notifications/cancelled, ...
+      return rpcErr(msg.id, -32601, "Method not found: " + msg.method);
+  }
+  return isNote ? null : { jsonrpc: "2.0", id: msg.id, result };
+}
+
+serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+  if (req.method === "DELETE") return new Response(null, { status: 405, headers: { ...CORS, Allow: "POST" } });
+  if (req.method === "GET") {
+    // No server-to-client stream (stateless server): 405 per the Streamable HTTP spec, with a short note for people.
+    return new Response(JSON.stringify({ name: SERVER.title, mcp: "POST JSON-RPC 2.0 here (Streamable HTTP, stateless). Tools: submit_tool, check_status, list_categories.", docs: SERVER.websiteUrl }), { status: 405, headers: { ...CORS, Allow: "POST", "Content-Type": "application/json" } });
+  }
+  if (req.method !== "POST") return json(rpcErr(null, -32600, "Use POST"), 405);
+  let payload: unknown;
+  try { payload = JSON.parse(await req.text()); } catch { return json(rpcErr(null, -32700, "Parse error: send a JSON-RPC 2.0 message"), 400); }
+  try {
+    if (Array.isArray(payload)) {
+      if (!payload.length) return json(rpcErr(null, -32600, "Empty batch"), 400);
+      const outs = (await Promise.all(payload.slice(0, 20).map((m) => handle(m as Rpc, req)))).filter((x) => x !== null);
+      return outs.length ? json(outs) : accepted();
+    }
+    const out = await handle(payload as Rpc, req);
+    return out === null ? accepted() : json(out);
+  } catch (e) {
+    console.error("mcp", (e as Error).message);
+    return json(rpcErr((payload as Rpc)?.id, -32603, "Internal error, please retry"), 500);
+  }
+});
