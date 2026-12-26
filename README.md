@@ -1,9 +1,11 @@
-# Stepthrough AI tools directory: MCP server
+# Stepthrough MCP server: AI tools directory + free maker resources
 
 A small remote MCP server that lets an AI agent submit an AI tool to the free, hand-reviewed
 [Stepthrough AI tools directory](https://ynteractive.com/content/ai-tools), check whether a tool is listed, and get
-the exact category names. It also helps makers of any app find where to launch: `find_launch_directories` returns
-hand-checked launch directories, and `find_maker_resources` adds grants, cloud credits, startup perks and accelerators.
+the exact category names. It also helps makers of any app (AI, SaaS, mobile, dev tools): `find_launch_directories`
+returns hand-checked launch directories, and `find_maker_resources` covers 11 hand-checked, dated lists: launch
+directories, grants, cloud credits, startup perks, accelerators, hackathons, newsletters and podcasts, maker
+communities, GitHub awesome lists, integration marketplaces, and events and demo days.
 
 - **Endpoint:** `https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp`
 - **Transport:** Streamable HTTP (stateless JSON answers; no SSE stream, so `GET` returns 405)
@@ -145,7 +147,7 @@ Hand-checked resources for makers of any app (AI, SaaS, mobile, dev tools). No e
 
 | Input | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `type` | string | no | `launch-directories` (default), `grants`, `cloud-credits`, `startup-perks`, `accelerators` (more types as they load) |
+| `type` | string | no | `launch-directories` (default), `grants`, `cloud-credits`, `startup-perks`, `accelerators`, `hackathons`, `newsletters-podcasts`, `communities`, `awesome-lists`, `integration-marketplaces`, `events` |
 | `app_type` | string | no | `ai`, `saas`, `mobile`, `devtools` or `general` |
 | `free_only`, `dofollow`, `accepts_api` | boolean | no | Filters |
 | `region`, `deadline_after`, `q` | string | no | Region or language; YYYY-MM-DD; text search |
@@ -156,7 +158,25 @@ Output: `ok`, `total_matches`, `results` (name, submit_url, cost, price, deadlin
 site" when none is posted), region, eligibility, dofollow, Ahrefs `dr`, `accepts_api`, `ours`, `last_verified`), `sort`,
 `page` and `report_outdated`. Launch directories run by us are marked `ours` and get no ranking boost. The same data is a
 plain HTTP API: `GET https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/list-maker-resources?type=launch-directories&app_type=ai`
-(pages: [ynteractive.com/tools](https://ynteractive.com/tools)).
+(pages: [ynteractive.com/tools](https://ynteractive.com/tools); live counts per type:
+`GET https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/list-maker-resources/types`).
+
+| `type` | What it lists | Order | Page |
+| --- | --- | --- | --- |
+| `launch-directories` | Places to submit an app: launch directories, listing sites, marketplaces | fit (see below) | [/tools/where-to-submit](https://ynteractive.com/tools/where-to-submit) |
+| `grants` | Grants for makers and startups | soonest deadline | [/tools/startup-grants](https://ynteractive.com/tools/startup-grants) |
+| `cloud-credits` | Free cloud and AI credits | name | [/tools/cloud-credits](https://ynteractive.com/tools/cloud-credits) |
+| `startup-perks` | Startup perks and discounts | name | [/tools/startup-perks](https://ynteractive.com/tools/startup-perks) |
+| `accelerators` | Accelerators and incubators | soonest deadline | [/tools/accelerators](https://ynteractive.com/tools/accelerators) |
+| `hackathons` | Hackathons and build challenges | soonest deadline | [/tools/hackathons](https://ynteractive.com/tools/hackathons) |
+| `newsletters-podcasts` | Newsletters and podcasts that feature tools (free and paid spots) | name | [/tools/newsletters-podcasts](https://ynteractive.com/tools/newsletters-podcasts) |
+| `communities` | Maker communities, with what we found about posting rules | name | [/tools/maker-communities](https://ynteractive.com/tools/maker-communities) |
+| `awesome-lists` | GitHub awesome lists that take pull requests | name | [/tools/awesome-lists](https://ynteractive.com/tools/awesome-lists) |
+| `integration-marketplaces` | Integration and app marketplaces | fit | [/tools/integration-marketplaces](https://ynteractive.com/tools/integration-marketplaces) |
+| `events` | Events and demo days | soonest deadline | [/tools/maker-events](https://ynteractive.com/tools/maker-events) |
+
+Launch directories: places made for the app type alternate with general launch sites; within each, free places with a
+dofollow link we saw on a real listing come first, then other dofollow places, then Ahrefs DR. Nobody pays to rank.
 
 ### `find_launch_directories`
 
@@ -186,6 +206,34 @@ The dry run answers:
 ```
 
 Send the same call without `"dry_run":true` to submit for real.
+
+### Find grants, credits and launch places
+
+```bash
+# Grants for an AI startup, skipping deadlines that have passed (top 5, no email)
+curl -s https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp \
+  -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"find_maker_resources","arguments":{
+        "type":"grants","app_type":"ai","deadline_after":"2027-01-01","limit":5}}}'
+
+# Free launch directories for a SaaS app with a verified dofollow link
+curl -s https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp \
+  -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"find_launch_directories","arguments":{
+        "app_type":"saas","free_only":true,"dofollow":true}}}'
+
+# GitHub awesome lists for an MCP server
+curl -s https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp \
+  -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"find_maker_resources","arguments":{
+        "type":"awesome-lists","app_type":"devtools","q":"mcp"}}}'
+```
+
+Each answer has `total_matches` and the top `results`. Add `"email"` only when the person asked for the full list: we
+email it (CSV + checklist) and add the address to Maker Notes, our free weekly tips (unsubscribe anytime).
+
+Ready-made agent skills that use these tools (launch checklist, grants and credits, awesome lists):
+[rbreen983/stepthrough-skills](https://github.com/rbreen983/stepthrough-skills).
 
 ## Source
 
