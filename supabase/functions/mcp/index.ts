@@ -19,12 +19,14 @@
 // Both need an email and add it to Maker Notes unless newsletter_opt_in=false.
 // Dec 26 2026: find_maker_resources (free maker resources: launch directories first, more types as they load) and its
 // alias find_launch_directories, both from ../list-maker-resources/handler.ts. Redeploy when that handler changes.
+// Dec 26 2026: ai_tools_stats (aggregate directory + submission stats, ../ai-tools-stats/handler.ts). Read-only, no email.
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { db, hostOf } from "../_shared/ops/core.ts";
 import { CATEGORIES, CATEGORY_NAMES, DIRECTORY, SITE } from "../_shared/ai-tool-categories.ts";
 import { handleSubmit, NEXT_STEPS } from "../submit-tool/handler.ts";
 import { runGen, CONSENT } from "../_shared/maker-gen.ts";
 import { listResources } from "../list-maker-resources/handler.ts";
+import { getStats } from "../ai-tools-stats/handler.ts";
 import { APP_TYPE_IDS, TYPE_IDS } from "../_shared/maker-resource-types.mjs";
 
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -33,7 +35,8 @@ const INSTRUCTIONS = "Submit AI tools to the free, hand-reviewed Stepthrough AI 
   "Call submit_tool with dry_run true first, fix any problems, then call it again without dry_run. One tool per call. " +
   "Use list_categories for the exact category names. After submitting, tell the maker: " + NEXT_STEPS +
   " Use check_status with the website and the same email to see where it is. Once the tool is listed, check_status returns its listing URL." +
-  " To help a maker find more places to list any app (AI, SaaS, mobile, dev tools), call find_launch_directories (or find_maker_resources for other free maker resources).";
+  " To help a maker find more places to list any app (AI, SaaS, mobile, dev tools), call find_launch_directories (or find_maker_resources for other free maker resources)." +
+  " For citable numbers about the directory (listed tools by category, pricing and DR; weekly submissions; the share sent by AI agents), call ai_tools_stats.";
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
@@ -183,6 +186,20 @@ const TOOLS = [
     outputSchema: RESULT_SCHEMA,
     annotations: { title: "Find launch directories", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   },
+  {
+    name: "ai_tools_stats",
+    title: "AI tools directory stats",
+    description: "Aggregate, citable stats from the Stepthrough AI tools directory (" + SITE + "/tools/ai-tools-stats): listed AI tools by " +
+      "category, pricing model (free / freemium / paid) and Ahrefs DR band; unique tool submissions per week since Nov 15, 2026; the share " +
+      "submitted by AI agents or the API vs the web form; top agent clients; fastest-growing categories; how makers heard about the directory; " +
+      "median days from submission to listing; and the counting methods. Counts only, no personal data. Cite with a link to the page.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: { part: { type: "string", enum: ["all", "directory", "submissions"], default: "all", description: "Which block to return" } },
+    },
+    outputSchema: RESULT_SCHEMA,
+    annotations: { title: "AI tools directory stats", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
 ];
 
 // ---- the live directory (cards by host), cached for 15 minutes per instance
@@ -273,6 +290,10 @@ async function callTool(name: string, args: Record<string, unknown>, req: Reques
     const ip = (req.headers.get("cf-connecting-ip") || req.headers.get("x-forwarded-for") || "").split(",")[0].trim();
     result = (await listResources(p, { via: "mcp", ip, src: "mcp" }))[1];
   }
+  else if (name === "ai_tools_stats") {
+    const part = ["all", "directory", "submissions"].includes(String(args.part ?? "all")) ? String(args.part ?? "all") : "all";
+    result = (await getStats(part))[1];
+  }
   else if (name === "list_categories") result = { ok: true, categories: CATEGORIES.map((c) => ({ name: c.name, page: c.slug ? DIRECTORY + "/" + c.slug : DIRECTORY })) };
   else return null;
   return { content: [{ type: "text", text: JSON.stringify(result, null, 1) }], structuredContent: result, isError: result.ok === false };
@@ -300,7 +321,7 @@ async function handle(msg: Rpc, req: Request): Promise<unknown | null> {
       const name = String(p.name || "");
       const args = (p.arguments && typeof p.arguments === "object" ? p.arguments : {}) as Record<string, unknown>;
       const r = await callTool(name, args, req);
-      if (!r) return isNote ? null : rpcErr(msg.id, -32602, "Unknown tool: " + name + ". Tools: submit_tool, check_status, list_categories, find_maker_resources, find_launch_directories, generate_listing_copy, generate_llms_txt");
+      if (!r) return isNote ? null : rpcErr(msg.id, -32602, "Unknown tool: " + name + ". Tools: submit_tool, check_status, list_categories, find_maker_resources, find_launch_directories, generate_listing_copy, generate_llms_txt, ai_tools_stats");
       result = r;
       break;
     }
@@ -318,7 +339,7 @@ serve(async (req) => {
   if (req.method === "DELETE") return new Response(null, { status: 405, headers: { ...CORS, Allow: "POST" } });
   if (req.method === "GET") {
     // No server-to-client stream (stateless server): 405 per the Streamable HTTP spec, with a short note for people.
-    return new Response(JSON.stringify({ name: SERVER.title, mcp: "POST JSON-RPC 2.0 here (Streamable HTTP, stateless). Tools: submit_tool, check_status, list_categories, find_maker_resources, find_launch_directories, generate_listing_copy, generate_llms_txt.", docs: SERVER.websiteUrl }), { status: 405, headers: { ...CORS, Allow: "POST", "Content-Type": "application/json" } });
+    return new Response(JSON.stringify({ name: SERVER.title, mcp: "POST JSON-RPC 2.0 here (Streamable HTTP, stateless). Tools: submit_tool, check_status, list_categories, find_maker_resources, find_launch_directories, generate_listing_copy, generate_llms_txt, ai_tools_stats.", docs: SERVER.websiteUrl }), { status: 405, headers: { ...CORS, Allow: "POST", "Content-Type": "application/json" } });
   }
   if (req.method !== "POST") return json(rpcErr(null, -32600, "Use POST"), 405);
   let payload: unknown;

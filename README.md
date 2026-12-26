@@ -7,13 +7,14 @@ returns hand-checked launch directories, and `find_maker_resources` covers 11 ha
 directories, grants, cloud credits, startup perks, accelerators, hackathons, newsletters and podcasts, maker
 communities, GitHub awesome lists, integration marketplaces, and events and demo days.
 Two free generators write launch material from a site: `generate_listing_copy` (directory listing copy) and
-`generate_llms_txt` (an llms.txt).
+`generate_llms_txt` (an llms.txt). And `ai_tools_stats` returns citable, aggregate numbers about the directory: what
+makers list and how they submit.
 
 - **Endpoint:** `https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp`
 - **Transport:** Streamable HTTP (stateless JSON answers; no SSE stream, so `GET` returns 405)
 - **Auth:** none. No key, no account, free.
 - **Tools:** `submit_tool`, `check_status`, `list_categories`, `find_maker_resources`, `find_launch_directories`,
-  `generate_listing_copy`, `generate_llms_txt`
+  `generate_listing_copy`, `generate_llms_txt`, `ai_tools_stats`
 - **Prefer a form?** People can use [ynteractive.com/content/ai-tools/submit](https://ynteractive.com/content/ai-tools/submit).
   The plain HTTP API is documented at [ynteractive.com/content/ai-tools/submit-api](https://ynteractive.com/content/ai-tools/submit-api).
 
@@ -215,6 +216,18 @@ Plain HTTP: `POST https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/llms-txt
 Both generators: only public http(s) sites (private and internal addresses are refused), 5 runs per IP an hour and
 4 per email a day.
 
+### `ai_tools_stats`
+
+Aggregate stats from the Stepthrough AI tools directory, read-only, no email: listed AI tools by category, pricing model
+(free / freemium / paid) and Ahrefs Domain Rating band; unique tool submissions per week since Nov 15, 2026; the share
+submitted by AI agents or the API vs the web form; top agent clients; fastest-growing categories; how makers heard about
+the directory; median days from submission to listing; and the counting methods (tests, declined entries and repeat
+domains removed). Counts only, no personal data. Input: `part` = `all` (default), `directory` or `submissions`.
+Cite with a link to [ynteractive.com/tools/ai-tools-stats](https://ynteractive.com/tools/ai-tools-stats).
+
+Plain HTTP: `GET https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/ai-tools-stats` (no key; static copy at
+[ynteractive.com/tools/ai-tools-stats.json](https://ynteractive.com/tools/ai-tools-stats.json)).
+
 ## Example call
 
 ```bash
@@ -265,6 +278,15 @@ curl -s https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp \
 Each answer has `total_matches` and the top `results`. Add `"email"` only when the person asked for the full list: we
 email it (CSV + checklist) and add the address to Maker Notes, our free weekly tips (unsubscribe anytime).
 
+### Directory stats
+
+```bash
+# Submission numbers: weekly counts, channels, agent clients, growing categories
+curl -s https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp \
+  -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"ai_tools_stats","arguments":{"part":"submissions"}}}'
+```
+
 Ready-made agent skills that use these tools (launch checklist, grants and credits, awesome lists):
 [rbreen983/stepthrough-skills](https://github.com/rbreen983/stepthrough-skills).
 
@@ -275,6 +297,7 @@ Ready-made agent skills that use these tools (launch checklist, grants and credi
 - `mcp/index.ts`: the MCP server (JSON-RPC 2.0 over Streamable HTTP)
 - `list-maker-resources/handler.ts`: filters, ranking, the emailed list and the Maker Notes opt-in (also behind the plain HTTP list API)
 - `_shared/maker-gen.ts`: the two generators (site reading, URL safety, the model call, the emailed result, the Maker Notes opt-in)
+- `ai-tools-stats/handler.ts`: the stats (build snapshot + live `ai_tools_submission_stats()`, see `supabase/ai-tools-stats.sql`) and the report opt-in
 - `submit-tool/handler.ts`: the shared validation, dedupe and rate limits (also behind the plain HTTP submit API)
 - `_shared/`: category list and small helpers. `_shared/ops/*` are trimmed copies of private helper modules.
 
