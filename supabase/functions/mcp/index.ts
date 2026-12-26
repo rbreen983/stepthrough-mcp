@@ -13,12 +13,17 @@
 // Dec 23 2026: submit_tool takes the optional newsletter_opt_in.
 // Dec 26 2026 (Robert): newsletter_opt_in defaults to true (submitting includes Maker Notes); false declines. Same handler.
 // Dec 24 2026: no badges anywhere. check_status returns listed, listing_url and the review status only.
+// Dec 26 2026: two free maker generators (logic in ../_shared/maker-gen.ts, also POST /functions/v1/<name>):
+//   generate_listing_copy  directory-ready listing copy; returns the one-liner + short description, emails the full pack
+//   generate_llms_txt      an llms.txt from the site's homepage + sitemap; returns the first lines, emails the full file
+// Both need an email and add it to Maker Notes unless newsletter_opt_in=false.
 // Dec 26 2026: find_maker_resources (free maker resources: launch directories first, more types as they load) and its
 // alias find_launch_directories, both from ../list-maker-resources/handler.ts. Redeploy when that handler changes.
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { db, hostOf } from "../_shared/ops/core.ts";
 import { CATEGORIES, CATEGORY_NAMES, DIRECTORY, SITE } from "../_shared/ai-tool-categories.ts";
 import { handleSubmit, NEXT_STEPS } from "../submit-tool/handler.ts";
+import { runGen, CONSENT } from "../_shared/maker-gen.ts";
 import { listResources } from "../list-maker-resources/handler.ts";
 import { APP_TYPE_IDS, TYPE_IDS } from "../_shared/maker-resource-types.mjs";
 
@@ -94,6 +99,44 @@ const TOOLS = [
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     outputSchema: RESULT_SCHEMA,
     annotations: { title: "List categories", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "generate_listing_copy",
+    title: "Generate directory listing copy for an app",
+    description: "Free. Reads the app's public homepage and writes directory-ready listing copy. Returns the one-liner (max 60 characters) " +
+      "and short description (max 160). The full pack (long description, 3-5 categories, 5 tags, who it's for, Product Hunt, G2-style and " +
+      "Stepthrough directory versions) is emailed to the email given. " + CONSENT + " Send newsletter_opt_in=false to decline the newsletter. " +
+      "Written only from the site's own text; ask the maker to check it before posting.",
+    inputSchema: {
+      type: "object", required: ["url", "email"], additionalProperties: false,
+      properties: {
+        url: { type: "string", maxLength: 300, description: "The app's public website (https://yourapp.com)" },
+        email: { type: "string", maxLength: 254, description: "The maker's email; the full pack is sent there" },
+        description: { type: "string", maxLength: 300, description: "Optional short description of the app; helps when the homepage says little" },
+        newsletter_opt_in: { type: "boolean", default: true, description: "Default true: also join Maker Notes (free weekly tips, unsubscribe anytime). false = results only." },
+        via: { type: "string", maxLength: 100, description: "The agent or service calling, e.g. 'Claude'" },
+      },
+    },
+    outputSchema: RESULT_SCHEMA,
+    annotations: { title: "Generate listing copy", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  },
+  {
+    name: "generate_llms_txt",
+    title: "Generate an llms.txt for a website",
+    description: "Free. Reads the site's homepage and sitemap and writes an llms.txt (llmstxt.org format) that links only pages found on the site. " +
+      "Returns the first lines; the full file (attached) and an install note are emailed to the email given. " + CONSENT +
+      " Send newsletter_opt_in=false to decline the newsletter.",
+    inputSchema: {
+      type: "object", required: ["url", "email"], additionalProperties: false,
+      properties: {
+        url: { type: "string", maxLength: 300, description: "The site's public homepage (https://yoursite.com)" },
+        email: { type: "string", maxLength: 254, description: "Where the full llms.txt is sent" },
+        newsletter_opt_in: { type: "boolean", default: true, description: "Default true: also join Maker Notes (free weekly tips, unsubscribe anytime). false = results only." },
+        via: { type: "string", maxLength: 100, description: "The agent or service calling, e.g. 'Claude'" },
+      },
+    },
+    outputSchema: RESULT_SCHEMA,
+    annotations: { title: "Generate llms.txt", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   },
   {
     name: "find_maker_resources",
@@ -220,6 +263,10 @@ async function callTool(name: string, args: Record<string, unknown>, req: Reques
   let result: Record<string, unknown>;
   if (name === "submit_tool") result = await submitTool(args, req);
   else if (name === "check_status") result = await checkStatus(args);
+  else if (name === "generate_listing_copy" || name === "generate_llms_txt") {
+    const via = String(args.via ?? "") || ("mcp " + (req.headers.get("user-agent") || "")).trim().slice(0, 100);
+    result = (await runGen(name === "generate_listing_copy" ? "listing-copy" : "llms-txt-generator", { ...args, via, company: "" }, req, "mcp")).body;
+  }
   else if (name === "find_maker_resources" || name === "find_launch_directories") {
     const p = name === "find_launch_directories" ? { ...args, type: "launch-directories" } : { ...args };
     delete (p as Record<string, unknown>).company;
@@ -253,7 +300,7 @@ async function handle(msg: Rpc, req: Request): Promise<unknown | null> {
       const name = String(p.name || "");
       const args = (p.arguments && typeof p.arguments === "object" ? p.arguments : {}) as Record<string, unknown>;
       const r = await callTool(name, args, req);
-      if (!r) return isNote ? null : rpcErr(msg.id, -32602, "Unknown tool: " + name + ". Tools: submit_tool, check_status, list_categories, find_maker_resources, find_launch_directories");
+      if (!r) return isNote ? null : rpcErr(msg.id, -32602, "Unknown tool: " + name + ". Tools: submit_tool, check_status, list_categories, find_maker_resources, find_launch_directories, generate_listing_copy, generate_llms_txt");
       result = r;
       break;
     }
@@ -271,7 +318,7 @@ serve(async (req) => {
   if (req.method === "DELETE") return new Response(null, { status: 405, headers: { ...CORS, Allow: "POST" } });
   if (req.method === "GET") {
     // No server-to-client stream (stateless server): 405 per the Streamable HTTP spec, with a short note for people.
-    return new Response(JSON.stringify({ name: SERVER.title, mcp: "POST JSON-RPC 2.0 here (Streamable HTTP, stateless). Tools: submit_tool, check_status, list_categories, find_maker_resources, find_launch_directories.", docs: SERVER.websiteUrl }), { status: 405, headers: { ...CORS, Allow: "POST", "Content-Type": "application/json" } });
+    return new Response(JSON.stringify({ name: SERVER.title, mcp: "POST JSON-RPC 2.0 here (Streamable HTTP, stateless). Tools: submit_tool, check_status, list_categories, find_maker_resources, find_launch_directories, generate_listing_copy, generate_llms_txt.", docs: SERVER.websiteUrl }), { status: 405, headers: { ...CORS, Allow: "POST", "Content-Type": "application/json" } });
   }
   if (req.method !== "POST") return json(rpcErr(null, -32600, "Use POST"), 405);
   let payload: unknown;

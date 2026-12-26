@@ -6,11 +6,14 @@ the exact category names. It also helps makers of any app (AI, SaaS, mobile, dev
 returns hand-checked launch directories, and `find_maker_resources` covers 11 hand-checked, dated lists: launch
 directories, grants, cloud credits, startup perks, accelerators, hackathons, newsletters and podcasts, maker
 communities, GitHub awesome lists, integration marketplaces, and events and demo days.
+Two free generators write launch material from a site: `generate_listing_copy` (directory listing copy) and
+`generate_llms_txt` (an llms.txt).
 
 - **Endpoint:** `https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp`
 - **Transport:** Streamable HTTP (stateless JSON answers; no SSE stream, so `GET` returns 405)
 - **Auth:** none. No key, no account, free.
-- **Tools:** `submit_tool`, `check_status`, `list_categories`, `find_maker_resources`, `find_launch_directories`
+- **Tools:** `submit_tool`, `check_status`, `list_categories`, `find_maker_resources`, `find_launch_directories`,
+  `generate_listing_copy`, `generate_llms_txt`
 - **Prefer a form?** People can use [ynteractive.com/content/ai-tools/submit](https://ynteractive.com/content/ai-tools/submit).
   The plain HTTP API is documented at [ynteractive.com/content/ai-tools/submit-api](https://ynteractive.com/content/ai-tools/submit-api).
 
@@ -182,6 +185,36 @@ dofollow link we saw on a real listing come first, then other dofollow places, t
 
 Alias of `find_maker_resources` with `type` fixed to `launch-directories`: where to submit an app.
 
+### `generate_listing_copy`
+
+Reads the app's public homepage and writes directory-ready listing copy, using only what the site says. Returns the
+one-liner (max 60 characters) and short description (max 160). The full pack (long description of about 80 words,
+3-5 categories, 5 tags, who it's for, and versions for Product Hunt, G2-style review sites and the Stepthrough AI tools
+directory) is emailed.
+
+| Input | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `url` | string | yes | The app's public website |
+| `email` | string | yes | Where the full pack is sent. Only pass an email the person agreed to. |
+| `description` | string | no | Short description (max 300) when the homepage says little |
+| `newsletter_opt_in` | boolean | no | Default `true`: also join Maker Notes, our free weekly tips (unsubscribe anytime). `false` = results only. |
+| `via` | string | no | The agent or service calling |
+
+Plain HTTP: `POST https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/listing-copy` (page:
+[ynteractive.com/tools/listing-copy](https://ynteractive.com/tools/listing-copy)).
+
+### `generate_llms_txt`
+
+Reads the site's homepage, robots.txt and sitemap and writes an llms.txt in the [llmstxt.org](https://llmstxt.org)
+format. Every link in it is a page found on the site. Returns the first lines (`preview`, `total_lines`); the full file
+(attached) and an install note are emailed. Inputs: `url`, `email` (required), `newsletter_opt_in`, `via`, as above.
+
+Plain HTTP: `POST https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/llms-txt-generator` (page:
+[ynteractive.com/tools/llms-txt-generator](https://ynteractive.com/tools/llms-txt-generator)).
+
+Both generators: only public http(s) sites (private and internal addresses are refused), 5 runs per IP an hour and
+4 per email a day.
+
 ## Example call
 
 ```bash
@@ -241,6 +274,7 @@ Ready-made agent skills that use these tools (launch checklist, grants and credi
 
 - `mcp/index.ts`: the MCP server (JSON-RPC 2.0 over Streamable HTTP)
 - `list-maker-resources/handler.ts`: filters, ranking, the emailed list and the Maker Notes opt-in (also behind the plain HTTP list API)
+- `_shared/maker-gen.ts`: the two generators (site reading, URL safety, the model call, the emailed result, the Maker Notes opt-in)
 - `submit-tool/handler.ts`: the shared validation, dedupe and rate limits (also behind the plain HTTP submit API)
 - `_shared/`: category list and small helpers. `_shared/ops/*` are trimmed copies of private helper modules.
 
