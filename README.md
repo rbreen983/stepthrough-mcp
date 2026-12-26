@@ -14,6 +14,12 @@ the exact category names.
 Every submission is reviewed by a person. We email the contact address, usually within a day or two, and a free
 listing goes live only after the maker replies to that email. We never list gambling, crypto or adult tools.
 
+## Try it on Glama
+
+This server is listed on [Glama](https://glama.ai/mcp/servers/rbreen983/stepthrough-mcp), where you can browse its
+tools, check its quality score and test it online with the [MCP Inspector](https://glama.ai/mcp/inspector) before you
+connect it.
+
 ## Connect
 
 ### Claude Code
