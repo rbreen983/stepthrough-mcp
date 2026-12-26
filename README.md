@@ -5,7 +5,8 @@ A small remote MCP server that lets an AI agent submit an AI tool to the free, h
 the exact category names. It also helps makers of any app (AI, SaaS, mobile, dev tools): `find_launch_directories`
 returns hand-checked launch directories, and `find_maker_resources` covers 11 hand-checked, dated lists: launch
 directories, grants, cloud credits, startup perks, accelerators, hackathons, newsletters and podcasts, maker
-communities, GitHub awesome lists, integration marketplaces, and events and demo days.
+communities, GitHub awesome lists, integration marketplaces, and events and demo days. Two free generators write listing copy and an `llms.txt` from a site's
+own pages, and `ai_tools_stats` returns citable, aggregate stats from the directory.
 Two free generators write launch material from a site: `generate_listing_copy` (directory listing copy) and
 `generate_llms_txt` (an llms.txt). And `ai_tools_stats` returns citable, aggregate numbers about the directory: what
 makers list and how they submit.
@@ -13,7 +14,7 @@ makers list and how they submit.
 - **Endpoint:** `https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp`
 - **Transport:** Streamable HTTP (stateless JSON answers; no SSE stream, so `GET` returns 405)
 - **Auth:** none. No key, no account, free.
-- **Tools:** `submit_tool`, `check_status`, `list_categories`, `find_maker_resources`, `find_launch_directories`,
+- **Tools:** `submit_tool`, `check_status`, `list_categories`, `generate_listing_copy`, `generate_llms_txt`, `find_maker_resources`, `find_launch_directories`, `ai_tools_stats`,
   `generate_listing_copy`, `generate_llms_txt`, `ai_tools_stats`
 - **Prefer a form?** People can use [ynteractive.com/content/ai-tools/submit](https://ynteractive.com/content/ai-tools/submit).
   The plain HTTP API is documented at [ynteractive.com/content/ai-tools/submit-api](https://ynteractive.com/content/ai-tools/submit-api).
@@ -204,6 +205,12 @@ directory) is emailed.
 Plain HTTP: `POST https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/listing-copy` (page:
 [ynteractive.com/tools/listing-copy](https://ynteractive.com/tools/listing-copy)).
 
+Example:
+
+```json
+{"name":"generate_listing_copy","arguments":{"url":"https://example.com","email":"founder@example.com","via":"Claude"}}
+```
+
 ### `generate_llms_txt`
 
 Reads the site's homepage, robots.txt and sitemap and writes an llms.txt in the [llmstxt.org](https://llmstxt.org)
@@ -212,6 +219,12 @@ format. Every link in it is a page found on the site. Returns the first lines (`
 
 Plain HTTP: `POST https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/llms-txt-generator` (page:
 [ynteractive.com/tools/llms-txt-generator](https://ynteractive.com/tools/llms-txt-generator)).
+
+Example:
+
+```json
+{"name":"generate_llms_txt","arguments":{"url":"https://example.com","email":"founder@example.com","newsletter_opt_in":false}}
+```
 
 Both generators: only public http(s) sites (private and internal addresses are refused), 5 runs per IP an hour and
 4 per email a day.
@@ -227,6 +240,12 @@ Cite with a link to [ynteractive.com/tools/ai-tools-stats](https://ynteractive.c
 
 Plain HTTP: `GET https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/ai-tools-stats` (no key; static copy at
 [ynteractive.com/tools/ai-tools-stats.json](https://ynteractive.com/tools/ai-tools-stats.json)).
+
+Example:
+
+```json
+{"name":"ai_tools_stats","arguments":{"part":"submissions"}}
+```
 
 ## Example call
 
