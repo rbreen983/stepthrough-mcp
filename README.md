@@ -5,8 +5,7 @@ A small remote MCP server that lets an AI agent submit an AI tool to the free, h
 the exact category names. It also helps makers of any app (AI, SaaS, mobile, dev tools): `find_launch_directories`
 returns hand-checked launch directories, and `find_maker_resources` covers 11 hand-checked, dated lists: launch
 directories, grants, cloud credits, startup perks, accelerators, hackathons, newsletters and podcasts, maker
-communities, GitHub awesome lists, integration marketplaces, and events and demo days. Two free generators write listing copy and an `llms.txt` from a site's
-own pages, and `ai_tools_stats` returns citable, aggregate stats from the directory.
+communities, GitHub awesome lists, integration marketplaces, and events and demo days.
 Two free generators write launch material from a site: `generate_listing_copy` (directory listing copy) and
 `generate_llms_txt` (an llms.txt). And `ai_tools_stats` returns citable, aggregate numbers about the directory: what
 makers list and how they submit.
@@ -14,7 +13,7 @@ makers list and how they submit.
 - **Endpoint:** `https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp`
 - **Transport:** Streamable HTTP (stateless JSON answers; no SSE stream, so `GET` returns 405)
 - **Auth:** none. No key, no account, free.
-- **Tools:** `submit_tool`, `check_status`, `list_categories`, `generate_listing_copy`, `generate_llms_txt`, `find_maker_resources`, `find_launch_directories`, `ai_tools_stats`,
+- **Tools:** `submit_tool`, `check_status`, `list_categories`, `find_maker_resources`, `find_launch_directories`,
   `generate_listing_copy`, `generate_llms_txt`, `ai_tools_stats`
 - **Prefer a form?** People can use [ynteractive.com/content/ai-tools/submit](https://ynteractive.com/content/ai-tools/submit).
   The plain HTTP API is documented at [ynteractive.com/content/ai-tools/submit-api](https://ynteractive.com/content/ai-tools/submit-api).
