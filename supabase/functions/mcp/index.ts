@@ -1,4 +1,5 @@
 // mcp: a small remote MCP server (Streamable HTTP, stateless JSON answers) for the Stepthrough AI tools directory
+// (Dec 23 2026). Robert: make Stepthrough the easiest AI-tools directory for AI agents to find and submit to.
 //
 //   URL: https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp   (POST JSON-RPC 2.0; no key, no account)
 //   Tools:
@@ -9,17 +10,25 @@
 //
 // Stateless: no sessions, no SSE stream (GET answers 405, as the spec allows). Notifications get 202.
 // Deploy: supabase functions deploy mcp --no-verify-jwt (public). Redeploy it whenever submit-tool/handler.ts changes.
+// Dec 23 2026: submit_tool takes the optional newsletter_opt_in.
+// Dec 26 2026 (Robert): newsletter_opt_in defaults to true (submitting includes Maker Notes); false declines. Same handler.
+// Dec 24 2026: no badges anywhere. check_status returns listed, listing_url and the review status only.
+// Dec 26 2026: find_maker_resources (free maker resources: launch directories first, more types as they load) and its
+// alias find_launch_directories, both from ../list-maker-resources/handler.ts. Redeploy when that handler changes.
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { db, hostOf } from "../_shared/ops/core.ts";
 import { CATEGORIES, CATEGORY_NAMES, DIRECTORY, SITE } from "../_shared/ai-tool-categories.ts";
 import { handleSubmit, NEXT_STEPS } from "../submit-tool/handler.ts";
+import { listResources } from "../list-maker-resources/handler.ts";
+import { APP_TYPE_IDS, TYPE_IDS } from "../_shared/maker-resource-types.mjs";
 
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const SERVER = { name: "stepthrough-ai-tools-directory", title: "Stepthrough AI tools directory", version: "1.0.0", websiteUrl: SITE + "/content/ai-tools/submit-api" };
 const INSTRUCTIONS = "Submit AI tools to the free, hand-reviewed Stepthrough AI tools directory (" + DIRECTORY + "). " +
   "Call submit_tool with dry_run true first, fix any problems, then call it again without dry_run. One tool per call. " +
   "Use list_categories for the exact category names. After submitting, tell the maker: " + NEXT_STEPS +
-  " Use check_status with the website and the same email to see where it is.";
+  " Use check_status with the website and the same email to see where it is. Once the tool is listed, check_status returns its listing URL." +
+  " To help a maker find more places to list any app (AI, SaaS, mobile, dev tools), call find_launch_directories (or find_maker_resources for other free maker resources).";
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
@@ -43,6 +52,8 @@ const SUBMIT_SCHEMA = {
     contact_name: { type: "string", maxLength: 120, description: "Optional: the maker's name" },
     phone: { type: "string", maxLength: 30, description: "Optional phone to reach the maker about the listing; never shared or sold" },
     via: { type: "string", maxLength: 100, description: "The agent or service submitting, for example 'ChatGPT agent' or 'Claude'" },
+    found_us_via: { type: "string", maxLength: 200, description: "Optional but please include: where you found this directory, for example 'Listaify', 'awesome-ai-directories on GitHub' or 'ChatGPT'" },
+    newsletter_opt_in: { type: "boolean", default: true, description: "Optional, default true: submitting includes Maker Notes, our free weekly email of tips for getting more users and links (unsubscribe anytime). Set newsletter_opt_in=false to decline; the contact email is then not added." },
     dry_run: { type: "boolean", description: "true = validate only, nothing stored and no email sent. Send a dry run first." },
   },
   additionalProperties: false,
@@ -55,7 +66,8 @@ const TOOLS = [
     title: "Submit an AI tool to the Stepthrough directory",
     description: "Submit one AI tool for a free, hand-reviewed listing in the Stepthrough AI tools directory. Free, no key, no account. " +
       "Call with dry_run true first; if ok, call again without it. Returns ok, status (received | duplicate | valid), submission_id, " +
-      "review (what happens next) and expected_listing_page. We never list gambling, crypto or adult tools.",
+      "review (what happens next) and expected_listing_page. Please include found_us_via: where you found this directory. " +
+      "We list a tool only after the maker replies to our email. We never list gambling, crypto or adult tools.",
     inputSchema: SUBMIT_SCHEMA,
     outputSchema: RESULT_SCHEMA,
     annotations: { title: "Submit an AI tool", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
@@ -64,7 +76,7 @@ const TOOLS = [
     name: "check_status",
     title: "Check a tool's listing and review status",
     description: "Check whether a website is listed in the Stepthrough AI tools directory (with its listing URL). " +
-      "Add the email used to submit it to also see where the submission is in review.",
+      "Add the email used to submit it to also see where the submission is in review. A listed tool also gets its listing URL.",
     inputSchema: {
       type: "object", required: ["website_url"], additionalProperties: false,
       properties: {
@@ -83,10 +95,55 @@ const TOOLS = [
     outputSchema: RESULT_SCHEMA,
     annotations: { title: "List categories", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
+  {
+    name: "find_maker_resources",
+    title: "Find free maker resources (launch directories and more)",
+    description: "Hand-checked resources for makers of any app. type 'launch-directories' (default): places to submit an app, with cost, " +
+      "dofollow, Ahrefs DR and whether they accept API/agent submissions, ordered free + verified dofollow first, then DR. " +
+      "Returns the top matches (default 10, max 25), no email needed. Optional email: emails the full filtered list (CSV + checklist) " +
+      "and adds that address to Maker Notes, our free weekly tips (unsubscribe anytime); only pass an email the person agreed to. " +
+      "Our own directories are labeled ours and get no ranking boost.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        type: { type: "string", enum: TYPE_IDS, default: "launch-directories", description: "Resource type. Types with no entries yet return 0 matches." },
+        app_type: { type: "string", enum: APP_TYPE_IDS, description: "The maker's app: ai, saas, mobile (mobile or desktop), devtools (dev tool, API, extension, plugin) or general (any other app)" },
+        free_only: { type: "boolean", description: "Only free or free-tier entries" },
+        dofollow: { type: "boolean", description: "Only entries where we saw a dofollow link on a real listing" },
+        accepts_api: { type: "boolean", description: "Only entries that take submissions by API, MCP or pull request" },
+        region: { type: "string", maxLength: 60, description: "Optional region or language, e.g. 'Chinese' or 'US'; global entries always match" },
+        deadline_after: { type: "string", description: "Optional YYYY-MM-DD: skip entries whose deadline is before this date" },
+        q: { type: "string", maxLength: 80, description: "Optional text search on name, summary and category" },
+        limit: { type: "integer", minimum: 1, maximum: 25, default: 10 },
+        email: { type: "string", maxLength: 254, description: "Optional: email the full list to this address and add it to Maker Notes (needs the person's OK)" },
+      },
+    },
+    outputSchema: RESULT_SCHEMA,
+    annotations: { title: "Find maker resources", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  },
+  {
+    name: "find_launch_directories",
+    title: "Find launch directories for an app",
+    description: "Where to submit an app (AI tool, SaaS, mobile, dev tool or any app): hand-checked launch directories, listing sites and " +
+      "marketplaces with cost, dofollow, Ahrefs DR and API/agent submission support. Same as find_maker_resources with type " +
+      "'launch-directories'. Optional email sends the full list (CSV + checklist) and adds the address to Maker Notes (needs the person's OK).",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        app_type: { type: "string", enum: APP_TYPE_IDS, description: "ai, saas, mobile, devtools or general" },
+        free_only: { type: "boolean" }, dofollow: { type: "boolean" }, accepts_api: { type: "boolean" },
+        region: { type: "string", maxLength: 60 }, q: { type: "string", maxLength: 80 },
+        limit: { type: "integer", minimum: 1, maximum: 25, default: 10 },
+        email: { type: "string", maxLength: 254, description: "Optional: email the full list and add the address to Maker Notes (needs the person's OK)" },
+      },
+    },
+    outputSchema: RESULT_SCHEMA,
+    annotations: { title: "Find launch directories", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  },
 ];
 
 // ---- the live directory (cards by host), cached for 15 minutes per instance
-type Card = { slug: string; cat: string; name: string; url: string };
+type Card = { slug: string; cat: string; name: string; url: string; page?: string };
 let dirCache: { at: number; byHost: Map<string, Card> } | null = null;
 async function directory(): Promise<Map<string, Card>> {
   if (dirCache && Date.now() - dirCache.at < 15 * 60000) return dirCache.byHost;
@@ -103,6 +160,9 @@ async function directory(): Promise<Map<string, Card>> {
     if (h && !byHost.has(h)) byHost.set(h, { slug: m[2], cat, name: m[4].replace(/&amp;/g, "&").replace(/&#39;|&#x27;/g, "'").trim(), url: m[3] });
   }
   if (byHost.size < 500) throw new Error("directory parse looks wrong (" + byHost.size + " cards)");
+  // Tools with their own page (/content/ai-tools/tool/<slug>): the card links it.
+  const pages = new Set([...html.matchAll(/href="\/content\/ai-tools\/tool\/([a-z0-9-]+)"/g)].map((x) => x[1]));
+  for (const c of byHost.values()) if (pages.has(c.slug)) c.page = DIRECTORY + "/tool/" + c.slug;
   dirCache = { at: Date.now(), byHost };
   return byHost;
 }
@@ -125,7 +185,10 @@ async function checkStatus(args: Record<string, unknown>) {
   try {
     const card = (await directory()).get(host);
     out.listed = !!card;
-    if (card) { out.listing_url = DIRECTORY + "/" + card.cat + "#tool-" + card.slug; out.listed_as = card.name; }
+    if (card) {
+      out.listing_url = card.page || DIRECTORY + "/" + card.cat + "#tool-" + card.slug;
+      out.listed_as = card.name;
+    }
   } catch (e) { out.listed = null; out.listed_error = "Could not read the directory just now: " + (e as Error).message; }
   const email = String(args.email ?? "").trim().toLowerCase().slice(0, 254);
   if (!email) {
@@ -143,7 +206,7 @@ async function checkStatus(args: Record<string, unknown>) {
 
 async function submitTool(args: Record<string, unknown>, req: Request) {
   const body = { ...args };
-  if (!body.via) body.via = "MCP client";
+  // via: the declared name; when none, submit-tool names the client from its user agent, else "MCP client" (Dec 23 2026).
   const ua = (req.headers.get("user-agent") || "").slice(0, 250);
   const headers = new Headers({ "content-type": "application/json", "user-agent": ("mcp " + ua).trim() });
   for (const h of ["cf-connecting-ip", "x-forwarded-for", "x-real-ip"]) { const v = req.headers.get(h); if (v) headers.set(h, v); }
@@ -157,6 +220,12 @@ async function callTool(name: string, args: Record<string, unknown>, req: Reques
   let result: Record<string, unknown>;
   if (name === "submit_tool") result = await submitTool(args, req);
   else if (name === "check_status") result = await checkStatus(args);
+  else if (name === "find_maker_resources" || name === "find_launch_directories") {
+    const p = name === "find_launch_directories" ? { ...args, type: "launch-directories" } : { ...args };
+    delete (p as Record<string, unknown>).company;
+    const ip = (req.headers.get("cf-connecting-ip") || req.headers.get("x-forwarded-for") || "").split(",")[0].trim();
+    result = (await listResources(p, { via: "mcp", ip, src: "mcp" }))[1];
+  }
   else if (name === "list_categories") result = { ok: true, categories: CATEGORIES.map((c) => ({ name: c.name, page: c.slug ? DIRECTORY + "/" + c.slug : DIRECTORY })) };
   else return null;
   return { content: [{ type: "text", text: JSON.stringify(result, null, 1) }], structuredContent: result, isError: result.ok === false };
@@ -184,7 +253,7 @@ async function handle(msg: Rpc, req: Request): Promise<unknown | null> {
       const name = String(p.name || "");
       const args = (p.arguments && typeof p.arguments === "object" ? p.arguments : {}) as Record<string, unknown>;
       const r = await callTool(name, args, req);
-      if (!r) return isNote ? null : rpcErr(msg.id, -32602, "Unknown tool: " + name + ". Tools: submit_tool, check_status, list_categories");
+      if (!r) return isNote ? null : rpcErr(msg.id, -32602, "Unknown tool: " + name + ". Tools: submit_tool, check_status, list_categories, find_maker_resources, find_launch_directories");
       result = r;
       break;
     }
@@ -202,7 +271,7 @@ serve(async (req) => {
   if (req.method === "DELETE") return new Response(null, { status: 405, headers: { ...CORS, Allow: "POST" } });
   if (req.method === "GET") {
     // No server-to-client stream (stateless server): 405 per the Streamable HTTP spec, with a short note for people.
-    return new Response(JSON.stringify({ name: SERVER.title, mcp: "POST JSON-RPC 2.0 here (Streamable HTTP, stateless). Tools: submit_tool, check_status, list_categories.", docs: SERVER.websiteUrl }), { status: 405, headers: { ...CORS, Allow: "POST", "Content-Type": "application/json" } });
+    return new Response(JSON.stringify({ name: SERVER.title, mcp: "POST JSON-RPC 2.0 here (Streamable HTTP, stateless). Tools: submit_tool, check_status, list_categories, find_maker_resources, find_launch_directories.", docs: SERVER.websiteUrl }), { status: 405, headers: { ...CORS, Allow: "POST", "Content-Type": "application/json" } });
   }
   if (req.method !== "POST") return json(rpcErr(null, -32600, "Use POST"), 405);
   let payload: unknown;

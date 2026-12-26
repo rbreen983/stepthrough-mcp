@@ -2,12 +2,13 @@
 
 A small remote MCP server that lets an AI agent submit an AI tool to the free, hand-reviewed
 [Stepthrough AI tools directory](https://ynteractive.com/content/ai-tools), check whether a tool is listed, and get
-the exact category names.
+the exact category names. It also helps makers of any app find where to launch: `find_launch_directories` returns
+hand-checked launch directories, and `find_maker_resources` adds grants, cloud credits, startup perks and accelerators.
 
 - **Endpoint:** `https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp`
 - **Transport:** Streamable HTTP (stateless JSON answers; no SSE stream, so `GET` returns 405)
 - **Auth:** none. No key, no account, free.
-- **Tools:** `submit_tool`, `check_status`, `list_categories`
+- **Tools:** `submit_tool`, `check_status`, `list_categories`, `find_maker_resources`, `find_launch_directories`
 - **Prefer a form?** People can use [ynteractive.com/content/ai-tools/submit](https://ynteractive.com/content/ai-tools/submit).
   The plain HTTP API is documented at [ynteractive.com/content/ai-tools/submit-api](https://ynteractive.com/content/ai-tools/submit-api).
 
@@ -95,7 +96,7 @@ Point any MCP client that supports Streamable HTTP at the endpoint URL. Clients 
 
 ## Tools
 
-All three tools return JSON in `structuredContent` (and the same JSON as text in `content`). `isError` is true when
+All tools return JSON in `structuredContent` (and the same JSON as text in `content`). `isError` is true when
 `ok` is false.
 
 ### `submit_tool`
@@ -138,6 +139,29 @@ about a submission is shown.
 No inputs. Output: `ok` and `categories`, a list of `{ name, page }`, for example
 `{ "name": "Sales & CRM", "page": "https://ynteractive.com/content/ai-tools/sales-crm" }`.
 
+### `find_maker_resources`
+
+Hand-checked resources for makers of any app (AI, SaaS, mobile, dev tools). No email needed for the top matches.
+
+| Input | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `type` | string | no | `launch-directories` (default), `grants`, `cloud-credits`, `startup-perks`, `accelerators` (more types as they load) |
+| `app_type` | string | no | `ai`, `saas`, `mobile`, `devtools` or `general` |
+| `free_only`, `dofollow`, `accepts_api` | boolean | no | Filters |
+| `region`, `deadline_after`, `q` | string | no | Region or language; YYYY-MM-DD; text search |
+| `limit` | integer | no | 1-25, default 10 |
+| `email` | string | no | Emails the full list (CSV + checklist) and adds the address to Maker Notes, our free weekly tips (unsubscribe anytime). Only pass an email the person agreed to. |
+
+Output: `ok`, `total_matches`, `results` (name, submit_url, cost, price, deadline and `deadline_label` ("rolling / check
+site" when none is posted), region, eligibility, dofollow, Ahrefs `dr`, `accepts_api`, `ours`, `last_verified`), `sort`,
+`page` and `report_outdated`. Launch directories run by us are marked `ours` and get no ranking boost. The same data is a
+plain HTTP API: `GET https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/list-maker-resources?type=launch-directories&app_type=ai`
+(pages: [ynteractive.com/tools](https://ynteractive.com/tools)).
+
+### `find_launch_directories`
+
+Alias of `find_maker_resources` with `type` fixed to `launch-directories`: where to submit an app.
+
 ## Example call
 
 ```bash
@@ -168,6 +192,7 @@ Send the same call without `"dry_run":true` to submit for real.
 `supabase/functions/` holds the Deno source of the live Supabase Edge Functions:
 
 - `mcp/index.ts`: the MCP server (JSON-RPC 2.0 over Streamable HTTP)
+- `list-maker-resources/handler.ts`: filters, ranking, the emailed list and the Maker Notes opt-in (also behind the plain HTTP list API)
 - `submit-tool/handler.ts`: the shared validation, dedupe and rate limits (also behind the plain HTTP submit API)
 - `_shared/`: category list and small helpers. `_shared/ops/*` are trimmed copies of private helper modules.
 
