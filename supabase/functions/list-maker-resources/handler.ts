@@ -1,5 +1,6 @@
 // list-maker-resources handler (Dec 26 2026), shared by the list-maker-resources edge function (REST, the /tools/<slug>
-// pages' forms) and the MCP server (supabase/functions/mcp: find_maker_resources + find_launch_directories alias).
+// pages' forms), the MCP server (supabase/functions/mcp: find_maker_resources + find_launch_directories alias) and the
+// launch-week planner (supabase/functions/launch-plan: rowsOf + filterRows).
 //
 // Filters: type (default launch-directories), app_type (ai|saas|mobile|devtools|general), free_only, dofollow,
 // accepts_api, region, deadline_after (YYYY-MM-DD), q (name/summary text), limit (1-25, default 10).
@@ -8,11 +9,12 @@
 // source 'where-to-submit' for launch directories, 'tools-<type>' for the others. An unsubscribed address is never re-added.
 // Limits: lists 120/IP/hour; emails 5/IP/hour, 3/email/day, 400/day in all. Honeypot field: company (must be empty).
 import { db, opsLog } from "../_shared/ops/core.ts";
+import { linkedinAsk, type LinkedInAsk } from "../_shared/linkedin-ask.ts";
 import { APP_TYPE_IDS, APP_TYPES, MIN_PUBLISH, RESOURCE_TYPES, RESOURCES_CONSENT, REPORT_EMAIL, TYPE_BY_ID, TYPE_IDS, pagePath } from "../_shared/maker-resource-types.mjs";
 
 const SITE = "https://ynteractive.com";
 const RESEND_KEY = Deno.env.get("RESEND_API_KEY") ?? "";
-const FROM = "Robert at Ynteractive <makernotes@ynteractive.com>";
+const FROM = "Robert at Stepthrough <makernotes@ynteractive.com>"; // one display name per address (Dec 26 2026 deliverability)
 const REPLY_TO = "rbreen@ynteractive.com";
 const UNSUB_FN = (Deno.env.get("SUPABASE_URL") || "https://jlofvdsritonrhigsqjf.supabase.co").replace(/\/+$/, "") + "/functions/v1/newsletter-unsubscribe";
 const ADDR = "Ynteractive LLC, 710 West Chocolate Avenue #1031, Hershey, PA 17033";
@@ -70,7 +72,9 @@ function sortRows(rows: Row[], sort: string): Row[] {
   const cmp: Record<string, (a: Row, b: Row) => number> = {
     fit: (a, b) => (Number(!!a.extra?.platform_only) - Number(!!b.extra?.platform_only)) || (Number(!!a.extra?.niche) - Number(!!b.extra?.niche)) || (Number(free(b) && b.dofollow === true) - Number(free(a) && a.dofollow === true)) || (Number(b.dofollow === true) - Number(a.dofollow === true)) || ((b.dr ?? -1) - (a.dr ?? -1)) || a.name.localeCompare(b.name),
     deadline: (a, b) => {
-      const da = a.deadline && a.deadline >= today ? a.deadline : "9999", dbb = b.deadline && b.deadline >= today ? b.deadline : "9999";
+      // Deadline, else the event's start date (events, hackathons); past or missing dates go last.
+      const key = (r: Row) => { const d = r.deadline || String(r.extra?.event_date ?? "").slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= today ? d : "9999"; };
+      const da = key(a), dbb = key(b);
       return da.localeCompare(dbb) || a.name.localeCompare(b.name);
     },
     name: (a, b) => a.name.localeCompare(b.name),
@@ -79,7 +83,7 @@ function sortRows(rows: Row[], sort: string): Row[] {
 }
 
 let cache: { at: number; rows: Map<string, Row[]> } = { at: 0, rows: new Map() };
-async function rowsOf(type: string): Promise<Row[]> {
+export async function rowsOf(type: string): Promise<Row[]> {
   if (Date.now() - cache.at > 10 * 60000) cache = { at: Date.now(), rows: new Map() };
   const hit = cache.rows.get(type);
   if (hit) return hit;
@@ -132,6 +136,9 @@ export function publicRow(r: Row, rank: number) {
     app_types: r.app_types, cost: r.cost, price: r.price, deadline: r.deadline, deadline_label: deadlineLabel(r.deadline, !!r.extra?.deadline_uncertain), region: r.region, eligibility: r.eligibility,
     dofollow: r.dofollow, accepts_api: r.accepts_api, submit_method: r.submit_method, dr: r.dr, ours: r.ours,
     last_verified: r.last_verified,
+    event_date: (r.extra?.event_date as string) ?? null,
+    stars: (r.extra?.stars as number) ?? null,
+    verification: (r.extra?.verification as string) ?? null,
   };
 }
 
@@ -148,31 +155,34 @@ function describe(f: Filters): string {
   return t.label + (bits.length ? " (" + bits.join(", ") + ")" : "");
 }
 
-function listEmail(f: Filters, rows: Row[], unsubUrl: string) {
+// Short email (Dec 26 2026 deliverability): a summary plus the top items, one link to the full list on the site, and the
+// full filtered list in the CSV attachment. No long inline link lists.
+const EMAIL_TOP = 5;
+function listEmail(f: Filters, rows: Row[], unsubUrl: string, published: boolean, ask: LinkedInAsk = null) {
   const t = TYPE_BY_ID[f.type];
-  const page = SITE + pagePath(t);
+  const page = published ? SITE + pagePath(t) : "";
   const verified = rows.map((r) => r.last_verified).sort();
   const vline = verified.length ? `Entries last verified ${verified[0]}${verified[0] !== verified[verified.length - 1] ? " to " + verified[verified.length - 1] : ""}.` : "";
-  const shown = rows.slice(0, 300);
-  const li = shown.map((r, i) => {
-    const facts = [costLabel(r) + (r.price ? `: ${r.price}` : ""), t.fields.includes("dofollow") ? dfLabel(r.dofollow) : "", r.dr !== null && t.fields.includes("dr") ? `DR ${r.dr}` : "", r.accepts_api ? "accepts API/agent" : "", t.fields.includes("deadline") ? `deadline: ${deadlineLabel(r.deadline, !!r.extra?.deadline_uncertain)}` : (r.deadline ? `deadline ${r.deadline}` : ""), r.region !== "global" ? r.region : "", r.eligibility && t.type !== "launch-directories" ? r.eligibility : ""].filter(Boolean).join(" · ");
-    return `<tr><td style="padding:6px 8px;border-bottom:1px solid #eee;vertical-align:top">&#9744; ${i + 1}</td><td style="padding:6px 8px;border-bottom:1px solid #eee"><a href="${esc(r.action_url || r.url)}"><b>${esc(r.name)}</b></a>${r.ours ? ' <span style="background:#e8f0fe;color:#0b5cad;font-size:12px;padding:1px 6px;border-radius:8px">ours</span>' : ""}<br><span style="color:#555;font-size:13px">${esc(facts)}</span>${r.summary ? `<br><span style="font-size:13px">${esc(r.summary)}</span>` : ""}</td></tr>`;
-  }).join("");
+  const top = rows.slice(0, EMAIL_TOP);
+  const facts = (r: Row) => [costLabel(r) + (r.price ? `: ${r.price}` : ""), t.fields.includes("dofollow") ? dfLabel(r.dofollow) : "", r.dr !== null && t.fields.includes("dr") ? `DR ${r.dr}` : "", t.fields.includes("deadline") ? `deadline: ${deadlineLabel(r.deadline, !!r.extra?.deadline_uncertain)}` : (r.deadline ? `deadline ${r.deadline}` : "")].filter(Boolean).join(" · ");
+  const li = top.map((r, i) => `<li style="margin:0 0 8px"><b>${i + 1}. ${esc(r.name)}</b>${r.ours ? " (ours)" : ""}<br><span style="color:#555;font-size:13px">${esc(facts(r))}</span></li>`).join("");
   const label = describe(f);
-  const html = `<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:640px;color:#1d2430;line-height:1.5">
+  const more = rows.length > top.length ? `All ${rows.length} are in the attached CSV, with submit links and a "done" column you can tick off in Sheets or Excel.` : `They are also in the attached CSV, with submit links and a "done" column.`;
+  const html = `<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:600px;color:#1d2430;line-height:1.5">
 <p>Hi,</p>
-<p>Here is your full list: <b>${esc(label)}</b>, ${rows.length} ${esc(t.noun)}. The same list is attached as a CSV with a "done" column, so you can use it as a checklist in Sheets or Excel.</p>
-${f.type === "launch-directories" ? `<p><b>Tip:</b> work from the top. Free places with a verified dofollow link come first. Write one short description and reuse it, and keep a note of where you submitted.</p>` : ""}
-<table style="border-collapse:collapse;width:100%;font-size:14px">${li}</table>
-${rows.length > shown.length ? `<p>The CSV has all ${rows.length}.</p>` : ""}
-<p style="color:#555;font-size:13px">${esc(vline)} Ours are labeled "ours" and sorted by the same rules as the rest. Spot an outdated entry? Reply to this email.</p>
-<p>Run it again with other filters: <a href="${page}">${page}</a></p>
-<p>Robert Breen<br>Ynteractive</p>
+<p>Your list is ready: <b>${esc(label)}</b>, ${rows.length} ${esc(t.noun)}. ${top.length ? `The top ${top.length}:` : ""}</p>
+${top.length ? `<ol style="list-style:none;padding:0;margin:12px 0">${li}</ol>` : ""}
+<p>${more}</p>
+${page ? `<p>See the full list on our site: <a href="${page}">${page}</a></p>` : ""}
+<p style="color:#555;font-size:13px">${esc(vline)} Spot an outdated entry? Reply to this email.</p>
+${ask ? ask.html : ""}
+<p>Robert Breen<br>Stepthrough</p>
 <hr style="border:none;border-top:1px solid #eee;margin:20px 0">
-<p style="color:#777;font-size:12px">You asked for this list and chose to get Maker Notes, our free weekly tips for makers. <a href="${unsubUrl}">Unsubscribe</a> anytime.<br>${ADDR}</p></div>`;
-  const text = `Your full list: ${label} (${rows.length} ${t.noun}). CSV attached.\n\n` +
-    shown.map((r, i) => `[ ] ${i + 1}. ${r.name}${r.ours ? " (ours)" : ""} - ${r.action_url || r.url}\n    ${costLabel(r)}${r.price ? ": " + r.price : ""}${r.dofollow !== null && t.fields.includes("dofollow") ? " | " + dfLabel(r.dofollow) : ""}${r.dr !== null && t.fields.includes("dr") ? " | DR " + r.dr : ""}${t.fields.includes("deadline") ? " | deadline: " + deadlineLabel(r.deadline, !!r.extra?.deadline_uncertain) : ""}`).join("\n") +
-    `\n\n${vline} Spot an outdated entry? Reply to this email.\nRun it again: ${page}\n\nRobert Breen, Ynteractive\n\nYou chose to get Maker Notes. Unsubscribe: ${unsubUrl}\n${ADDR}\n`;
+<p style="color:#777;font-size:12px">${unsubUrl ? `You asked for this list and chose to get Maker Notes, our free weekly tips for makers. <a href="${unsubUrl}">Unsubscribe</a> anytime.` : "You asked for this list. You are not on any list."}<br>${ADDR}</p></div>`;
+  const text = `Your list is ready: ${label} (${rows.length} ${t.noun}).\n\n` +
+    (top.length ? `The top ${top.length}:\n` + top.map((r, i) => `${i + 1}. ${r.name}${r.ours ? " (ours)" : ""} - ${facts(r)}`).join("\n") + "\n\n" : "") +
+    `${more}\n` + (page ? `Full list on our site: ${page}\n` : "") +
+    `\n${vline} Spot an outdated entry? Reply to this email.\n\n${ask ? ask.text + "\n\n" : ""}Robert Breen, Stepthrough\n\n${unsubUrl ? `You chose to get Maker Notes. Unsubscribe: ${unsubUrl}` : "You asked for this list. You are not on any list."}\n${ADDR}\n`;
   return { subject: `Your list: ${label} (${rows.length})`, html, text };
 }
 
@@ -240,20 +250,30 @@ export async function listResources(p: Record<string, unknown>, ctx: Ctx): Promi
     body.full_list = `Add "email" to get all ${matches.length} by email (CSV + checklist). That also adds the address to Maker Notes, our free weekly tips for makers (unsubscribe anytime); only send an email the person agreed to.`;
     return [200, body];
   }
+  // Dec 26 2026: newsletter_opt_in=false emails the list once without joining Maker Notes (same rule as listing-copy,
+  // llms-txt-generator and launch-plan). The default stays opted in. An unsubscribed address is never emailed either way.
+  const optIn = !(p.newsletter_opt_in === false || String(p.newsletter_opt_in ?? "").toLowerCase() === "false");
+  body.maker_notes = optIn;
   let emailed = false, err = "";
   try {
-    const sub = await joinMakerNotes(email, t.source, ctx.via);
-    if (sub.unsubscribed) throw new Error("unsubscribed address: not emailed");
+    let unsub = "";
+    if (optIn) {
+      const sub = await joinMakerNotes(email, t.source, ctx.via);
+      if (sub.unsubscribed) throw new Error("unsubscribed address: not emailed");
+      unsub = UNSUB_FN + "?t=" + sub.token;
+    } else {
+      const { data: row } = await db().from("newsletter_subscribers").select("status").ilike("email", email.replace(/[\\%_]/g, "\\$&")).maybeSingle();
+      if (row && row.status !== "subscribed") throw new Error("unsubscribed address: not emailed");
+    }
     if (!RESEND_KEY) throw new Error("no RESEND_API_KEY");
-    const unsub = UNSUB_FN + "?t=" + sub.token;
-    const m = listEmail(f, matches, unsub);
+    const m = listEmail(f, matches, unsub, all.length >= MIN_PUBLISH, await linkedinAsk());
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${RESEND_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify({
         from: FROM, to: [email], reply_to: REPLY_TO, subject: m.subject, html: m.html, text: m.text,
         attachments: [{ filename: `${t.slug}-${new Date().toISOString().slice(0, 10)}.csv`, content: b64(csvOf(matches)) }],
-        headers: { "List-Unsubscribe": "<" + unsub + ">, <mailto:rbreen@ynteractive.com?subject=unsubscribe>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
+        headers: unsub ? { "List-Unsubscribe": "<" + unsub + ">, <mailto:rbreen@ynteractive.com?subject=unsubscribe>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } : {},
         tags: [{ name: "kind", value: "maker_resources" }, { name: "type", value: f.type.replace(/[^a-z0-9_-]/g, "") }],
       }),
     });

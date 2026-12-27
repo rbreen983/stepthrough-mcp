@@ -21,6 +21,7 @@
 // Table: supabase/maker-gen.sql (maker_generations). Secrets: Claude (or ANTHROPIC_API_KEY), RESEND_API_KEY.
 import { db, opsLog } from "./ops/core.ts";
 import { CATEGORY_NAMES } from "./ai-tool-categories.ts";
+import { linkedinAsk, type LinkedInAsk } from "./linkedin-ask.ts";
 
 export type GenTool = "listing-copy" | "llms-txt-generator";
 export const CONSENT = "We'll email your results and add you to Maker Notes, our free weekly tips. Unsubscribe anytime.";
@@ -315,16 +316,16 @@ export function keepKnownLinks(md: string, allowed: string[]): string {
 }
 
 // ------------------------------------------------------------------ email
-function wrap(inner: string, unsubUrl: string | null) {
+function wrap(inner: string, unsubUrl: string | null, ask: LinkedInAsk = null) {
   return `<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:640px;color:#1d2430;line-height:1.5">${inner}
-<p>Robert Breen<br>Ynteractive</p>
+${ask ? ask.html + "\n" : ""}<p>Robert Breen<br>Ynteractive</p>
 <hr style="border:none;border-top:1px solid #eee;margin:20px 0">
 <p style="color:#777;font-size:12px">${unsubUrl ? `You asked for this and chose to get Maker Notes, our free weekly tips for makers. <a href="${unsubUrl}">Unsubscribe</a> anytime.` : "You asked for this. You are not on our mailing list."}<br>${ADDR}</p></div>`;
 }
 const box = (label: string, val: string) => `<p style="margin:14px 0 4px"><b>${esc(label)}</b></p><div style="padding:10px 12px;border:1px solid #d8e2ee;border-radius:8px;background:#f6f9fc;white-space:pre-wrap">${esc(val)}</div>`;
-const footText = (unsubUrl: string | null) => `\nRobert Breen, Ynteractive\n\n${unsubUrl ? "You chose to get Maker Notes. Unsubscribe: " + unsubUrl : "You are not on our mailing list."}\n${ADDR}\n`;
+const footText = (unsubUrl: string | null, ask: LinkedInAsk = null) => `\n${ask ? ask.text + "\n\n" : ""}Robert Breen, Ynteractive\n\n${unsubUrl ? "You chose to get Maker Notes. Unsubscribe: " + unsubUrl : "You are not on our mailing list."}\n${ADDR}\n`;
 
-function listingEmail(domain: string, c: ListingCopy, unsubUrl: string | null) {
+function listingEmail(domain: string, c: ListingCopy, unsubUrl: string | null, ask: LinkedInAsk = null) {
   const items: [string, string][] = [
     ["One-liner (max 60 characters)", c.one_liner],
     ["Short description (max 160 characters)", c.short_description],
@@ -343,14 +344,14 @@ function listingEmail(domain: string, c: ListingCopy, unsubUrl: string | null) {
 <p>Here is your listing copy pack for <b>${esc(domain)}</b>, ready to paste into directories. It is written only from your public homepage${c.name ? ` (${esc(c.name)})` : ""}, so read it once and fix anything we got wrong before you post.</p>
 ${items.map(([k, v]) => box(k, v)).join("\n")}
 <p style="margin-top:18px"><b>Use it now:</b> <a href="${SUBMIT}">submit your tool to our AI tools directory</a> (free, 1-minute form) with the category and description above. Then check how AI assistants see your site with our <a href="${VCHECK}">free AI visibility check</a>.</p>
-<p>Want new copy after a site change? <a href="${PAGES["listing-copy"]}">Run it again</a>.</p>`, unsubUrl);
+<p>Want new copy after a site change? <a href="${PAGES["listing-copy"]}">Run it again</a>.</p>`, unsubUrl, ask);
   const text = `Your listing copy pack for ${domain}\n(Written only from your public homepage; check it before you post.)\n\n` +
     items.map(([k, v]) => `${k}:\n${v}`).join("\n\n") +
-    `\n\nSubmit to our AI tools directory (free): ${SUBMIT}\nFree AI visibility check: ${VCHECK}\nRun it again: ${PAGES["listing-copy"]}\n` + footText(unsubUrl);
+    `\n\nSubmit to our AI tools directory (free): ${SUBMIT}\nFree AI visibility check: ${VCHECK}\nRun it again: ${PAGES["listing-copy"]}\n` + footText(unsubUrl, ask);
   return { subject: `Your listing copy pack for ${domain}`, html, text, attachments: [] as { filename: string; content: string }[] };
 }
 
-function llmsEmail(domain: string, file: string, unsubUrl: string | null) {
+function llmsEmail(domain: string, file: string, unsubUrl: string | null, ask: LinkedInAsk = null) {
   const html = wrap(`<p>Hi,</p>
 <p>Here is your <b>llms.txt</b> for <b>${esc(domain)}</b>. It is attached as a file and copied below. Every link in it is a page we found on your site (homepage links and sitemap).</p>
 <p><b>How to install it (5 minutes):</b></p>
@@ -362,8 +363,8 @@ function llmsEmail(domain: string, file: string, unsubUrl: string | null) {
 </ol>
 <p>llms.txt is a proposed standard (llmstxt.org). Some AI tools and agents read it; it does not replace a sitemap or good page titles. To check the rest, run our <a href="${VCHECK}">free AI visibility check</a>.</p>
 <pre style="padding:12px;border:1px solid #d8e2ee;border-radius:8px;background:#f6f9fc;white-space:pre-wrap;font-size:13px">${esc(file)}</pre>
-<p>Building an AI tool? <a href="${SUBMIT}">List it free in our AI tools directory</a>.</p>`, unsubUrl);
-  const text = `Your llms.txt for ${domain} (also attached)\n\nInstall: save it as llms.txt at your site root so it opens at https://${domain}/llms.txt (public/ folder for Next.js, Vite, Astro, Netlify, Vercel; file manager or FTP for WordPress; your builder's hosted-file setting for Webflow, Framer, Wix). Open the URL and check it shows as plain text.\n\n----- llms.txt -----\n${file}\n--------------------\n\nFree AI visibility check: ${VCHECK}\nList your AI tool free: ${SUBMIT}\n` + footText(unsubUrl);
+<p>Building an AI tool? <a href="${SUBMIT}">List it free in our AI tools directory</a>.</p>`, unsubUrl, ask);
+  const text = `Your llms.txt for ${domain} (also attached)\n\nInstall: save it as llms.txt at your site root so it opens at https://${domain}/llms.txt (public/ folder for Next.js, Vite, Astro, Netlify, Vercel; file manager or FTP for WordPress; your builder's hosted-file setting for Webflow, Framer, Wix). Open the URL and check it shows as plain text.\n\n----- llms.txt -----\n${file}\n--------------------\n\nFree AI visibility check: ${VCHECK}\nList your AI tool free: ${SUBMIT}\n` + footText(unsubUrl, ask);
   const b64 = btoa(String.fromCharCode(...new TextEncoder().encode(file)));
   return { subject: `Your llms.txt for ${domain}`, html, text, attachments: [{ filename: "llms.txt", content: b64 }] };
 }
@@ -463,7 +464,8 @@ export async function runGen(tool: GenTool, b: GenInput, req: Request, channel: 
     let token: string | null = null;
     if (optIn) { const j = await joinMakerNotes(email, tool, u, channel); token = j.token; newsletter = j.state; }
     const unsub = token ? UNSUB_FN + "?t=" + token : null;
-    const m = tool === "listing-copy" ? listingEmail(domain, result as unknown as ListingCopy, unsub) : llmsEmail(domain, String(result.file), unsub);
+    const ask = await linkedinAsk();
+    const m = tool === "listing-copy" ? listingEmail(domain, result as unknown as ListingCopy, unsub, ask) : llmsEmail(domain, String(result.file), unsub, ask);
     if (!RESEND_KEY) throw new Error("no RESEND_API_KEY");
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",

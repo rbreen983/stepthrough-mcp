@@ -1,9 +1,9 @@
 # Stepthrough MCP server: AI tools directory + free maker resources
 
-A small remote MCP server that lets an AI agent submit an AI tool to the free, hand-reviewed
-[Stepthrough AI tools directory](https://ynteractive.com/content/ai-tools), check whether a tool is listed, and get
+A small remote MCP server that lets an AI agent submit an AI tool to the free
+[Stepthrough AI tools directory](https://ynteractive.com/content/ai-tools) (submissions are checked before listing), check whether a tool is listed, and get
 the exact category names. It also helps makers of any app (AI, SaaS, mobile, dev tools): `find_launch_directories`
-returns hand-checked launch directories, and `find_maker_resources` covers 11 hand-checked, dated lists: launch
+returns checked and dated launch directories, and `find_maker_resources` covers 11 checked and dated lists: launch
 directories, grants, cloud credits, startup perks, accelerators, hackathons, newsletters and podcasts, maker
 communities, GitHub awesome lists, integration marketplaces, and events and demo days.
 Two free generators write launch material from a site: `generate_listing_copy` (directory listing copy) and
@@ -18,7 +18,7 @@ makers list and how they submit.
 - **Prefer a form?** People can use [ynteractive.com/content/ai-tools/submit](https://ynteractive.com/content/ai-tools/submit).
   The plain HTTP API is documented at [ynteractive.com/content/ai-tools/submit-api](https://ynteractive.com/content/ai-tools/submit-api).
 
-Every submission is reviewed by a person. We email the contact address, usually within a day or two, and a free
+Every submission is checked (site reachable, an AI tool, not spam or a duplicate). We email the contact address, usually within a day or two, and a free
 listing goes live only after the maker replies to that email. We never list gambling, crypto or adult tools.
 
 ## Try it on Glama
@@ -147,7 +147,7 @@ No inputs. Output: `ok` and `categories`, a list of `{ name, page }`, for exampl
 
 ### `find_maker_resources`
 
-Hand-checked resources for makers of any app (AI, SaaS, mobile, dev tools). No email needed for the top matches.
+Checked and dated resources for makers of any app (AI, SaaS, mobile, dev tools). No email needed for the top matches.
 
 | Input | Type | Required | Notes |
 | --- | --- | --- | --- |

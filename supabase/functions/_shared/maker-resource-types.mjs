@@ -30,7 +30,7 @@ export const RESOURCE_TYPES = [
     title: 'Where to Submit Your App: Free Launch Directory Finder | Ynteractive',
     h1: 'Where to submit your app',
     description: 'Pick your app type and get the launch directories, listing sites and marketplaces that fit it: free or paid, dofollow or not, Ahrefs DR, and which accept API or agent submissions.',
-    intro: 'Launch directories, listing sites, app marketplaces and maker communities, each checked by hand: what it costs, whether the link is dofollow, its Ahrefs Domain Rating and how to submit. Pick your app type and we show the top 10 matches here and email you the full list as a CSV and a checklist.',
+    intro: 'Launch directories, listing sites, app marketplaces and maker communities, each checked and dated: what it costs, whether the link is dofollow, its Ahrefs Domain Rating and how to submit. Pick your app type and we show the top 10 matches here and email you the full list as a CSV and a checklist.',
     fields: ['cost', 'dofollow', 'dr', 'accepts_api'],
     faq: [
       { q: 'How is the list ordered?', a: 'Places made for your app type alternate with general launch sites that take any app. Within each: free places with a dofollow link we saw on a real listing page first, then other dofollow places, then Ahrefs Domain Rating from high to low. Niche places (one industry, one language or design galleries) come after broad ones, and marketplaces that only take apps built for their platform (Shopify, Slack, VS Code and so on) come last. Nobody pays to rank higher.' },
@@ -45,7 +45,7 @@ export const RESOURCE_TYPES = [
     label: 'Grants for makers and startups',
     title: 'Grants for Startups and Indie Makers: Free Finder | Ynteractive',
     h1: 'Grants for startups and indie makers',
-    description: 'Non-dilutive grants for software makers and startups: amount, deadline, region and who can apply, checked by hand. Filter by app type and get the full list by email.',
+    description: 'Non-dilutive grants for software makers and startups: amount, deadline, region and who can apply, checked and dated. Filter by app type and get the full list by email.',
     intro: 'Non-dilutive grants and prizes that software makers and early startups can apply for, with the amount, deadline, region and eligibility we found on each funder\'s own page.',
     fields: ['price', 'deadline', 'region', 'eligibility'],
     faq: [
@@ -59,7 +59,7 @@ export const RESOURCE_TYPES = [
     label: 'Free cloud and AI credits',
     title: 'Free Cloud and AI API Credits for Startups | Ynteractive',
     h1: 'Free cloud and AI credits for startups',
-    description: 'Cloud, AI API and infrastructure credit programs for startups and makers: how much, who qualifies and how to apply, checked by hand.',
+    description: 'Cloud, AI API and infrastructure credit programs for startups and makers: how much, who qualifies and how to apply, checked and dated.',
     intro: 'Credit programs from cloud, AI model and infrastructure providers, with the amount, who qualifies and the application link from each provider\'s own page.',
     fields: ['price', 'eligibility', 'region'],
     faq: [
@@ -82,7 +82,7 @@ export const RESOURCE_TYPES = [
     label: 'Accelerators and incubators',
     title: 'Startup Accelerators Open to Software Makers | Ynteractive',
     h1: 'Accelerators and incubators for software makers',
-    description: 'Accelerators and incubators open to software startups: terms, deadline, region and how to apply, checked by hand.',
+    description: 'Accelerators and incubators open to software startups: terms, deadline, region and how to apply, checked and dated.',
     intro: 'Accelerators and incubators that take software startups, with their terms, next deadline, region and application link.',
     fields: ['price', 'deadline', 'region', 'eligibility'],
     faq: [{ q: 'Is it free?', a: 'Yes. We email you the full filtered list and add you to Maker Notes, our free weekly tips. Unsubscribe anytime.' }],
@@ -115,7 +115,7 @@ export const RESOURCE_TYPES = [
     description: 'Forums, Slack and Discord groups and subreddits where makers can share an app, with each one\'s self-promotion rules.',
     intro: 'Communities where makers can share what they built, with each one\'s self-promotion rules so you post in the right place the right way.',
     fields: ['cost', 'eligibility'],
-    faq: [{ q: 'Is it free?', a: 'Yes. We email you the full filtered list and add you to Maker Notes, our free weekly tips. Unsubscribe anytime.' }],
+    faq: [{ q: 'How current are the subreddit rules?', a: 'Reddit blocks automated checks, so we read each subreddit\'s rules through search results and copies of its sidebar. They are marked "verified via search, check rules before posting". Read the sidebar before you post.' }, { q: 'Is it free?', a: 'Yes. We email you the full filtered list and add you to Maker Notes, our free weekly tips. Unsubscribe anytime.' }],
   },
   {
     type: 'awesome-lists', slug: 'awesome-lists', source: 'tools-awesome-lists', sort: 'name', noun: 'lists',

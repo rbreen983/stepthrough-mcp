@@ -1,6 +1,7 @@
 // Dec 22 2026: docs moved to /content/ai-tools/submit-api; rows carry source (api | html-form) and the optional via field.
 // Dec 23 2026: rows also carry referrer (the caller's field, else the Referer header), utm_* and landing_path.
 // submit-tool: the public, documented submit endpoint for AI tool makers, listing services and AI agents (Dec 16 2026).
+// Robert: "AI agents are searching the internet for things. Let's make everything on our site really good for AI agents."
 //
 //   POST https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/submit-tool
 //     JSON (application/json) or a plain HTML form post (application/x-www-form-urlencoded or multipart/form-data).
@@ -10,9 +11,11 @@
 //   GET  the same URL: a short JSON description of the fields (the full one is https://ynteractive.com/for-makers.json,
 //        OpenAPI at https://ynteractive.com/openapi.json).
 //
-// It only inserts a tool_submissions row (status 'new'); a separate review job reads new rows and a person reviews
-// every submission. Rows carry the caller's user agent, so agent traffic can be counted.
-// The /for-makers HTML form also posts here when JavaScript is off (from_page '/for-makers (html post)'); that answer is a 303 to /content/ai-tools/submitted or /content/ai-tools/submit-error.
+// It only inserts a tool_submissions row (status 'new'). ops-form-intake picks it up like a form row, so every existing
+// filter still applies there: exclude lists, block words, the classifier, dedupe against intake_replied / intake_queue /
+// sent mail, the DR rules and the send guard. Rows from here carry heard_from = 'api' and the caller's user agent
+// (tool_submissions.user_agent), so agent traffic can be counted. The /for-makers form also posts here when JavaScript is
+// off (from_page '/for-makers (html post)'); that answer is a 303 to /content/ai-tools/submitted or /content/ai-tools/submit-error.
 //
 // Abuse protection: a honeypot field (company_site), dedupe of the same website within 90 days (answered 200, not stored
 // twice), a per-IP limit (tool_submissions.client_ip_hash: salted SHA-256, never the raw IP) and a per-email-domain limit
@@ -20,7 +23,13 @@
 // Deploy: supabase functions deploy submit-tool --no-verify-jwt (public; no key needed). Redeploy mcp too (it imports this).
 // Dec 23 2026: the logic lives here (handleSubmit) so the MCP server (supabase/functions/mcp) runs the very same checks;
 // a stored submission now answers with submission_id, review (what happens next), expected_listing_page and check_status.
-import { db, hostOf } from "../_shared/ops/core.ts";
+// Dec 23 2026: optional newsletter_opt_in (default false). True only when the maker asked for Maker Notes; the row's
+// trigger (supabase/newsletter-opt-in.sql) then adds them to newsletter_subscribers, never re-subscribing an unsubscribe.
+// Dec 26 2026 (Robert: "Assume all are opted in unless they declined ... We are listing for free."): newsletter_opt_in now
+// defaults to TRUE. Only an explicit false (or the form's "No thanks" box, newsletter_opt_out) declines. The row's trigger
+// (supabase/newsletter-optin-default.sql) adds the address with source 'submission'; unsubscribes and bounces always win.
+// Dec 24 2026: no badges anywhere; answers carry the status, review steps and expected listing page only.
+import { db, hostOf, shareTarget } from "../_shared/ops/core.ts";
 import { FREE } from "../_shared/ops/lists.ts";
 import { isSharedMailHost } from "../_shared/ops/support-box.ts";
 import { CATEGORY_NAMES, categoryPage } from "../_shared/ai-tool-categories.ts";
@@ -28,8 +37,30 @@ import { CATEGORY_NAMES, categoryPage } from "../_shared/ai-tool-categories.ts";
 const SITE = "https://ynteractive.com";
 export const MCP_URL = "https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp";
 /** What an agent can tell the maker after a successful submit (Dec 23 2026). No promise of a faster review. */
-export const NEXT_STEPS = "We review every submission by hand and email the contact address, usually within a day or two. The maker should reply to that email: a free listing goes live only after the maker replies.";
+export const NEXT_STEPS = "We check every submission (site reachable, an AI tool, not spam or a duplicate) and email the contact address, usually within a day or two. The maker should reply to that email to confirm: we list it in the next couple of days after the reply, and only after the maker replies.";
 const DOCS = SITE + "/content/ai-tools/submit-api";
+const FN_BASE = "https://jlofvdsritonrhigsqjf.supabase.co/functions/v1";
+const NL_NOTE = "The full result is emailed to EMAIL, and that adds the address to Maker Notes, our free weekly tips for makers (unsubscribe anytime). Ask the maker first.";
+export type NextStep = { id: string; say: string; mcp_tool?: string; call: { method: "POST"; url: string; body: Record<string, unknown> } };
+/** Dec 26 2026 (Robert: focus on AI agents and emails): free follow-ups an agent can offer its human after a submit.
+ * Additive only: the answer's other fields, status codes and the submit itself are unchanged. Every endpoint here is live. */
+export function nextSteps(url: string, email: string): NextStep[] {
+  const nl = NL_NOTE.replace("EMAIL", email || "the maker's email");
+  const site = url || "https://yourtool.com";
+  const em = email || "founder@yourtool.com";
+  return [
+    { id: "where_to_submit", say: "Free: get the full checked list of other places to submit this tool (launch directories, sorted by link value). " + nl,
+      mcp_tool: "find_launch_directories", call: { method: "POST", url: FN_BASE + "/list-maker-resources", body: { type: "launch-directories", app_type: "ai", email: em, src: "submit-next-steps" } } },
+    { id: "grants_and_credits", say: "Free: get the list of free cloud and AI credits (send type \"grants\" for grants instead). " + nl,
+      mcp_tool: "find_maker_resources", call: { method: "POST", url: FN_BASE + "/list-maker-resources", body: { type: "cloud-credits", app_type: "ai", email: em, src: "submit-next-steps" } } },
+    { id: "visibility_check", say: "Free: check how visible the site is to AI search (llms.txt, robots.txt, schema, sitemap) and get a short report. " + nl,
+      call: { method: "POST", url: FN_BASE + "/visibility-check", body: { url: site, email: em, src: "submit-next-steps" } } },
+    { id: "listing_copy", say: "Free: get ready-to-paste directory listing copy for this tool. " + nl,
+      mcp_tool: "generate_listing_copy", call: { method: "POST", url: FN_BASE + "/listing-copy", body: { url: site, email: em } } },
+    { id: "llms_txt", say: "Free: get an llms.txt file for the site, built from its own pages. " + nl,
+      mcp_tool: "generate_llms_txt", call: { method: "POST", url: FN_BASE + "/llms-txt-generator", body: { url: site, email: em } } },
+  ];
+}
 const SUBMITTED = SITE + "/content/ai-tools/submitted", SUBMIT_ERROR = SITE + "/content/ai-tools/submit-error";
 const IP_PER_HOUR = 20, IP_PER_DAY = 60, DOMAIN_PER_DAY = 25, DEDUPE_DAYS = 90;
 const OWN = ["ynteractive.com", "tableaucommons.com", "stepthrough.ai"];
@@ -50,8 +81,10 @@ export const FIELDS = {
   contact_name: "optional, up to 120 characters: the maker's name",
   phone: "optional, up to 30 characters: a phone number to reach you about the listing (+ digits spaces ( ) - . kept, anything else dropped; never shared or sold)",
   via: "optional, up to 100 characters: the listing service or AI agent submitting (for example ListingBott, Claude Cowork)",
+  found_us_via: "optional but please include, up to 200 characters: where you found this directory (for example Listaify, awesome-ai-directories on GitHub, ChatGPT)",
   referrer: "optional, up to 300 characters: the page that sent you to us, if any (the request's Referer header is used when this is empty)",
   utm_source: "optional, up to 100 characters (utm_medium, utm_campaign, utm_content too): campaign tags from the link that brought you",
+  newsletter_opt_in: "optional boolean, default true: submitting includes Maker Notes, our free weekly email of tips for getting more users and links (unsubscribe anytime). Set newsletter_opt_in=false to decline",
   dry_run: "optional boolean (or ?dry_run=1): validate only; nothing is stored and no email is sent",
 };
 
@@ -61,6 +94,28 @@ async function sha(s: string) {
 }
 function clientIp(req: Request) {
   return (req.headers.get("cf-connecting-ip") || (req.headers.get("x-forwarded-for") || "").split(",")[0] || req.headers.get("x-real-ip") || "").trim();
+}
+/** Dec 23 2026 (attribution): the agent behind a call when it did not say (via): named by the user agent, a relay inbox the
+ *  makers' agents share, or the HTTP client. Same names as the browser form's agv() in scripts/makers-page.mjs. */
+export function agentFromUa(uaIn: string | null, email: string): string | null {
+  const ua = String(uaIn || "").replace(/^mcp\s*/i, "");
+  const d = (email.split("@")[1] || "").toLowerCase();
+  const named: [RegExp, string][] = [
+    [/Claude-Agent|Claude-User|claude-code|\bClaude\/[0-9]|anthropic/i, "Claude"], [/Codex/i, "OpenAI Codex"],
+    [/ChatGPT|OAI-|OpenAI/i, "ChatGPT agent"], [/Cursor/i, "Cursor"], [/Windsurf|Codeium/i, "Windsurf"],
+    [/Perplexity|Comet\//i, "Perplexity"], [/Grok|xAI/i, "Grok"], [/Manus/i, "Manus"], [/Gemini/i, "Gemini"],
+    [/Hermes/i, "Hermes Agent"], [/n8n/i, "n8n"], [/Zapier/i, "Zapier"], [/Make\.com|Integromat/i, "Make"],
+  ];
+  for (const [re, name] of named) if (re.test(ua)) return name;
+  if (/(^|\.)grokbot\.com$/.test(d)) return "Grok Bot (relay email)";
+  if (d === "agentmail.to") return "AgentMail agent (relay email)";
+  if (d === "agent.qq.com") return "QQ agent (relay email)";
+  if (d === "pingcub.com" || d === "relayme.ai") return "Relay agent (" + d + ")";
+  if (/Headless/i.test(ua)) return "Headless browser";
+  const m = ua.match(/^(curl|python-requests|python-httpx|aiohttp|node-fetch|undici|axios|Go-http-client|Deno|okhttp|Wget|PostmanRuntime|insomnia)\b/i);
+  if (m) return m[1];
+  if (/^node$|^Node\.js/i.test(ua)) return "node";
+  return null;
 }
 const truthy = (v: unknown) => v === true || /^(1|true|yes|on)$/i.test(String(v ?? ""));
 const str = (v: unknown, max = 5000) => String(v ?? "").replace(/\u0000/g, "").trim().slice(0, max);
@@ -82,10 +137,26 @@ async function readBody(req: Request): Promise<{ data: Record<string, unknown>; 
   } catch { throw new Error("Send a JSON object (Content-Type: application/json) or a form post."); }
 }
 
+// Dec 26 2026 (Robert: "add LinkedIn link to form submission confirmation"): the active LinkedIn post (ops_share_target,
+// core.ts shareTarget(), the same pick as newsletter-send / learner-send). Additive "help_us_grow" on success answers, and
+// GET ?linkedin=1 returns just { linkedin_post_url } for the form's thank-you state. Nothing when there is no active post.
+export const GROW_SAY = "Want to help Stepthrough grow? A like or comment on my latest LinkedIn post goes a long way.";
+async function linkedinPost(): Promise<string | null> {
+  const t = await shareTarget();
+  return t.url && t.platform === "LinkedIn" ? t.url : null;
+}
+async function growExtra(): Promise<Record<string, unknown>> {
+  const u = await linkedinPost();
+  return u ? { help_us_grow: { linkedin_post_url: u, say: GROW_SAY } } : {};
+}
+
 /** opts.fromPage: the from_page value for JSON calls (default "api"; the MCP server passes "mcp"). */
 export async function handleSubmit(req: Request, opts: { fromPage?: string } = {}): Promise<Response> {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   if (req.method === "GET") {
+    if (truthy(new URL(req.url).searchParams.get("linkedin"))) {
+      return new Response(JSON.stringify({ linkedin_post_url: await linkedinPost() }), { headers: { ...CORS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=300" } });
+    }
     return out({
       name: "Stepthrough AI tools directory: submit a tool", method: "POST", content_types: ["application/json", "application/x-www-form-urlencoded"],
       fields: FIELDS, categories: CATEGORY_NAMES, free: true, captcha: false, account: false, docs: DOCS, openapi: SITE + "/openapi.json", human_form: SITE + "/content/ai-tools/submit",
@@ -102,7 +173,7 @@ export async function handleSubmit(req: Request, opts: { fromPage?: string } = {
   const dry = truthy(q.get("dry_run")) || truthy(q.get("validate_only")) || truthy(body.dry_run) || truthy(body.validate_only);
   const fail = (status: number, error: string, extra: Record<string, unknown> = {}) =>
     form ? redirect(SUBMIT_ERROR + "?reason=" + encodeURIComponent(status === 429 ? "limit" : "fields")) : out({ ok: false, error, ...extra, docs: DOCS }, status);
-  const okDone = (payload: Record<string, unknown>) => form ? redirect(SUBMITTED) : out({ ok: true, ...payload });
+  const okDone = async (payload: Record<string, unknown>) => form ? redirect(SUBMITTED) : out({ ok: true, ...payload, ...(await growExtra()) });
 
   // Honeypot (the HTML form's hidden company_site field): answer like a success, store nothing.
   if (str(body.company_site)) return okDone({ status: "received" });
@@ -144,7 +215,7 @@ export async function handleSubmit(req: Request, opts: { fromPage?: string } = {
     const { data: dup, error } = await db().from("tool_submissions").select("id,created_at,status")
       .or(`website_url.ilike.%//${host}%,website_url.ilike.%//www.${host}%`).gte("created_at", since(DEDUPE_DAYS * 86400000)).limit(1);
     if (error) return out({ ok: false, error: "Could not check right now, please retry in a minute." }, 503);
-    if (dup && dup.length) return okDone({ status: "duplicate", dry_run: dry, message: "We already have a submission for " + host + " (" + String(dup[0].created_at).slice(0, 10) + "). No need to send it again; we reply by email.", review: NEXT_STEPS, expected_listing_page: categoryPage(category) });
+    if (dup && dup.length) return okDone({ status: "duplicate", dry_run: dry, message: "We already have a submission for " + host + " (" + String(dup[0].created_at).slice(0, 10) + "). No need to send it again; we reply by email.", review: NEXT_STEPS, expected_listing_page: categoryPage(category), next_steps: nextSteps(url, email) });
   }
 
   // ---- rate limits (stored rows only): per IP and per company email domain
@@ -167,7 +238,11 @@ export async function handleSubmit(req: Request, opts: { fromPage?: string } = {
   }
 
   const heardForm = str(body.heard_from, 40);
-  const via = str(body.via ?? body.submitted_via, 100).replace(/[\r\n\t<>]/g, " ") || null;
+  // Dec 26 2026: opt-in by default. Declined only by an explicit false ("false", "0", "no", "off") or the "No thanks" box.
+  const declinedNl = body.newsletter_opt_in === false || /^(0|false|no|off)$/i.test(String(body.newsletter_opt_in ?? "").trim()) || truthy(body.newsletter_opt_out);
+  const newsletter_opt_in = !declinedNl;
+  // via: what the caller declared, else the agent its user agent / relay inbox names, else "MCP client" on the MCP server.
+  const via = str(body.via ?? body.submitted_via, 100).replace(/[\r\n\t<>]/g, " ") || agentFromUa(ua, email) || (opts.fromPage === "mcp" ? "MCP client" : null);
   const page = str(body.from_page, 120);
   // Source (Dec 23 2026): the caller's own referrer / utm_* fields first; when it gave none, the request's Referer header.
   // A Referer on our own site (the no-JS form posting from /for-makers) is not an outside source, but its query string
@@ -185,11 +260,12 @@ export async function handleSubmit(req: Request, opts: { fromPage?: string } = {
     from_page: form ? ((/^\/[\w\/-]*$/.test(page) ? page : "/for-makers") + " (html post)") : (opts.fromPage || "api"),
     source: form ? "html-form" : "api", via,
     heard_from: form ? (HEARD.includes(heardForm) ? heardForm : "api") : "api",
-    heard_detail: form ? (str(body.heard_detail, 200) || null) : (str(body.source ?? body.heard_detail, 200) || null),
-    user_agent: ua, client_ip_hash: ipHash,
+    // Dec 24 2026: found_us_via (where they found this directory: form field, API and MCP) is stored in heard_detail.
+    heard_detail: str(body.found_us_via, 200).replace(/[\r\n\t<>]/g, " ") || (form ? (str(body.heard_detail, 200) || null) : (str(body.source ?? body.heard_detail, 200) || null)),
+    user_agent: ua, client_ip_hash: ipHash, newsletter_opt_in,
     referrer, landing_path, utm_source: utm("utm_source"), utm_medium: utm("utm_medium"), utm_campaign: utm("utm_campaign"), utm_content: utm("utm_content"),
   };
-  if (dry) return out({ ok: true, dry_run: true, status: "valid", message: "Valid. Nothing was stored and no email was sent. Send the same request without dry_run to submit.", would_store: { ...row, client_ip_hash: undefined } });
+  if (dry) return out({ ok: true, dry_run: true, status: "valid", message: "Valid. Nothing was stored and no email was sent. Send the same request without dry_run to submit.", would_store: { ...row, client_ip_hash: undefined }, next_steps: nextSteps(url, email), ...(await growExtra()) });
 
   let { data: ins, error } = await db().from("tool_submissions").insert(row).select("id").single();
   if (error && !/too many/i.test(error.message)) {
@@ -204,10 +280,12 @@ export async function handleSubmit(req: Request, opts: { fromPage?: string } = {
   }
   return okDone({
     status: "received", submission_id: ins?.id ?? null,
-    message: "Thanks, we have " + tool_name + ". We review every submission and reply to " + email + " by email, usually within a day or two. A free directory listing follows when it fits (after the maker replies to our email), and a free hands-on lesson when it suits our learners.",
+    message: "Thanks, we have " + tool_name + ". We check every submission (site reachable, an AI tool, not spam or a duplicate) and reply to " + email + " by email, usually within a day or two. The maker replies to that email to confirm, and we list it in the next couple of days (only after the maker replies).",
     review: NEXT_STEPS,
     expected_listing_page: categoryPage(category),
+    newsletter_opt_in,
     check_status: "MCP tool check_status on " + MCP_URL + " with website_url and email",
     next: SITE + "/content/ai-tools",
+    next_steps: nextSteps(url, email),
   });
 }

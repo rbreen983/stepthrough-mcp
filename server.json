@@ -3,7 +3,7 @@
   "name": "io.github.rbreen983/stepthrough-mcp",
   "title": "Stepthrough AI tools directory",
   "description": "Submit AI tools to a free directory; find launch sites, grants, credits; generate listing copy.",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "websiteUrl": "https://ynteractive.com/content/ai-tools/submit-api",
   "repository": {
     "url": "https://github.com/rbreen983/stepthrough-mcp",
