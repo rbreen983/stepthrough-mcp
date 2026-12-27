@@ -10,7 +10,7 @@ Two free generators write launch material from a site: `generate_listing_copy` (
 `generate_llms_txt` (an llms.txt). And `ai_tools_stats` returns citable, aggregate numbers about the directory: what
 makers list and how they submit.
 
-- **Endpoint:** `https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp`
+- **Endpoint:** `https://ynteractive.com/mcp` (the older `https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp` URL keeps working; the new one also works with mcp-remote and the TypeScript/Python SDKs)
 - **Transport:** Streamable HTTP (stateless JSON answers; no SSE stream, so `GET` returns 405)
 - **Auth:** none. No key, no account, free.
 - **Tools:** `submit_tool`, `check_status`, `list_categories`, `find_maker_resources`, `find_launch_directories`,
@@ -32,7 +32,7 @@ connect it.
 ### Claude Code
 
 ```bash
-claude mcp add --transport http stepthrough https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp
+claude mcp add --transport http stepthrough https://ynteractive.com/mcp
 ```
 
 ### Claude Desktop / claude.ai
@@ -46,7 +46,7 @@ Or, in `claude_desktop_config.json`, through the `mcp-remote` bridge:
   "mcpServers": {
     "stepthrough": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp"]
+      "args": ["-y", "mcp-remote", "https://ynteractive.com/mcp"]
     }
   }
 }
@@ -60,7 +60,7 @@ Or, in `claude_desktop_config.json`, through the `mcp-remote` bridge:
 {
   "mcpServers": {
     "stepthrough": {
-      "url": "https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp"
+      "url": "https://ynteractive.com/mcp"
     }
   }
 }
@@ -75,7 +75,7 @@ Or, in `claude_desktop_config.json`, through the `mcp-remote` bridge:
   "servers": {
     "stepthrough": {
       "type": "http",
-      "url": "https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp"
+      "url": "https://ynteractive.com/mcp"
     }
   }
 }
@@ -89,7 +89,7 @@ Or, in `claude_desktop_config.json`, through the `mcp-remote` bridge:
 {
   "mcpServers": {
     "stepthrough": {
-      "serverUrl": "https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp"
+      "serverUrl": "https://ynteractive.com/mcp"
     }
   }
 }
@@ -250,12 +250,12 @@ Example:
 
 ```bash
 # 1. List the tools
-curl -s https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp \
+curl -s https://ynteractive.com/mcp \
   -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 
 # 2. Dry run a submission (nothing is stored)
-curl -s https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp \
+curl -s https://ynteractive.com/mcp \
   -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"submit_tool","arguments":{
         "tool_name":"Example Tool","website_url":"https://example.com","email":"founder@example.com",
@@ -275,19 +275,19 @@ Send the same call without `"dry_run":true` to submit for real.
 
 ```bash
 # Grants for an AI startup, skipping deadlines that have passed (top 5, no email)
-curl -s https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp \
+curl -s https://ynteractive.com/mcp \
   -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"find_maker_resources","arguments":{
         "type":"grants","app_type":"ai","deadline_after":"2027-01-01","limit":5}}}'
 
 # Free launch directories for a SaaS app with a verified dofollow link
-curl -s https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp \
+curl -s https://ynteractive.com/mcp \
   -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"find_launch_directories","arguments":{
         "app_type":"saas","free_only":true,"dofollow":true}}}'
 
 # GitHub awesome lists for an MCP server
-curl -s https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp \
+curl -s https://ynteractive.com/mcp \
   -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"find_maker_resources","arguments":{
         "type":"awesome-lists","app_type":"devtools","q":"mcp"}}}'
@@ -300,7 +300,7 @@ email it (CSV + checklist) and add the address to Maker Notes, our free weekly t
 
 ```bash
 # Submission numbers: weekly counts, channels, agent clients, growing categories
-curl -s https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp \
+curl -s https://ynteractive.com/mcp \
   -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"ai_tools_stats","arguments":{"part":"submissions"}}}'
 ```
