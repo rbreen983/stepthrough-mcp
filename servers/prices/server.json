@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.rbreen983/stepthrough-prices-mcp",
+  "title": "Stepthrough prices (GPU, LLM API, startup credits)",
+  "description": "GPU cloud and LLM API prices, AI startup credits and grants, AI data centers, open-source AI.",
+  "version": "1.0.0",
+  "websiteUrl": "https://ynteractive.com/content/ai-tools/submit-api#mcp",
+  "repository": {
+    "url": "https://github.com/rbreen983/stepthrough-mcp",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://ynteractive.com/mcp?set=prices"
+    }
+  ]
+}

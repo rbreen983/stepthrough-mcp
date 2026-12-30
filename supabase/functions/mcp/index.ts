@@ -102,7 +102,8 @@ const TPL_TYPE = typeDef("template") as NonNullable<ReturnType<typeof typeDef>>;
 const TPL_DIR = SITE + "/content/" + TPL_TYPE.slug;
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const SERVER = { name: "stepthrough-ai-tools-directory", title: "Stepthrough AI tools directory", version: "1.0.0", websiteUrl: SITE + "/content/ai-tools/submit-api" };
-const INSTRUCTIONS = "Submit AI tools to the free Stepthrough AI tools directory (submissions are checked before listing) (" + DIRECTORY + "). " +
+const INSTRUCTIONS = "Clients with a tool limit can load one focused set instead of all tools: " + "https://ynteractive.com/mcp?set=submit (submitting AI tools, MCP servers and templates; check_status), ?set=data, ?set=prices or ?set=careers. " +
+  "Submit AI tools to the free Stepthrough AI tools directory (submissions are checked before listing) (" + DIRECTORY + "). " +
   "Call submit_tool with dry_run true first, fix any problems, then call it again without dry_run. One tool per call. " +
   "Use list_categories for the exact category names. After a submission: " + NEXT_STEPS +
   " Use check_status with the website and the same email to see where it is. Once the tool is listed, check_status returns its listing URL." +
@@ -202,7 +203,7 @@ const TOOLS = [
   {
     name: "submit_tool",
     title: "Submit an AI tool to the Stepthrough directory",
-    description: "Submit one AI tool for a free listing (submissions are checked before listing) in the Stepthrough AI tools directory. Free, no key, no account. " +
+    description: "Use this to list an AI tool on Stepthrough (an MCP server: submit_mcp_server; an n8n, Make or Zapier template: submit_automation_template). Submit one AI tool for a free listing (submissions are checked before listing) in the Stepthrough AI tools directory. Free, no key, no account. " +
       "Call with dry_run true first; if ok, call again without it. Returns ok, status (received | duplicate | valid), submission_id, " +
       "review (what happens next), expected_listing_page and next_steps (related free endpoints, with exact calls). " +
       "We list a tool only after the maker replies to our email. We never list gambling, crypto or adult tools." + COUNTRY_TOOL_NOTE,
@@ -428,6 +429,64 @@ const TOOLS = [
   ...AI_JOB_TOOLS,
 ];
 
+// Dec 30 2026 (Robert: "Fix it then"): focused tool sets on the same function, ?set=submit|data|prices|careers (nginx passes
+// the query string; the last path segment works on the direct supabase.co URL). Some clients cap at about 40 tools and agent
+// submissions fell as this server grew to 70. No set (or an unknown one) = every tool, as before. tools/list and tools/call
+// both follow the set. Keep each set under 25 tools; a new tool goes in TOOLS and in one set here.
+const toolNames = (ts: { name: string }[]) => ts.map((t) => t.name);
+const SET_NAMES: Record<string, string[]> = {
+  submit: ["submit_tool", "submit_mcp_server", "submit_automation_template", "check_status", "list_categories", "search_ai_tools",
+    "match_directories", "check_launch_readiness", "find_launch_directories", "generate_listing_copy", "generate_llms_txt", "request_feature"],
+  data: ["ai_tools_stats", ...toolNames(MAKER_DATA_TOOLS), "request_api_key", "check_ai_visibility", "ai_visibility_stats", "find_alternatives",
+    "find_maker_resources", "plan_launch_week"],
+  prices: [...toolNames(GPU_TOOLS), ...toolNames(LLM_TOOLS), ...toolNames(SP_TOOLS), ...toolNames(DATA_CENTER_TOOLS), ...toolNames(OSS_TOOLS), "request_api_key"],
+  careers: [...toolNames(AI_JOB_TOOLS), ...toolNames(TRAINING_TOOLS), ...toolNames(AI_EVENT_TOOLS), ...toolNames(TEMPLATE_TOOLS), ...toolNames(AI_CREATOR_TOOLS)],
+};
+const SET_URL = (set: string) => "https://ynteractive.com/mcp?set=" + set;
+const SUBMIT_HINT = " To SUBMIT an AI tool, MCP server or automation template, use the submit set: " + SET_URL("submit") + " (submit_tool, submit_mcp_server, submit_automation_template, check_status).";
+const OTHER_SETS = " Other sets: " + SET_URL("data") + " (directory and market data), " + SET_URL("prices") + " (GPU, LLM API prices, startup credits, data centers, open-source AI), " +
+  SET_URL("careers") + " (AI jobs, training, events and speakers, templates, creators); all tools: https://ynteractive.com/mcp.";
+const SET_INFO: Record<string, { title: string; instructions: string }> = {
+  submit: {
+    title: "Stepthrough submit (AI tools, MCP servers, templates)",
+    instructions: "Submit to Stepthrough's free directories (" + DIRECTORY + "): submit_tool for an AI tool, submit_mcp_server for an MCP server (" + MCP_DIR + "), " +
+      "submit_automation_template for an n8n, Make or Zapier workflow or AI agent template (" + TPL_DIR + "). Free, no key, no account. " +
+      "Call with dry_run true first, fix any problems, then call again without dry_run. One item per call. list_categories gives the exact category names. " +
+      "check_status shows whether a website is listed and, with the email used to submit, where its review is. After a submission: " + NEXT_STEPS +
+      " match_directories says which of our 7 free directories fit a product (with the exact submit calls); check_launch_readiness what directories reject; " +
+      "find_launch_directories other places to list an app; search_ai_tools searches the directory. generate_listing_copy and generate_llms_txt email a draft " +
+      "and add the address to Maker Notes (unsubscribe anytime), so they need the address owner's consent." + OTHER_SETS,
+  },
+  data: {
+    title: "Stepthrough data (directory and market data)",
+    instructions: "Read-only Stepthrough data, no email: ai_tools_stats, dataset_catalog, data_freshness, launch-directory data (free_dofollow_directories, directories_by_dr, " +
+      "directories_accepting_api, dead_directories, directory_changes; find_maker_resources lists launch directories and other maker resources), market numbers (category_size, free_tier_share, " +
+      "new_tools_per_week, category_growth, pricing_benchmark, price_lookup, trial_length_benchmark, pricing_model_mix, get_dr, dr_percentile) and AI visibility " +
+      "(ai_visibility_stats; check_ai_visibility needs an email). Every answer has as_of and source. request_api_key emails a free key for full results " +
+      "(without one, answers can be a preview of the first 10 rows). find_alternatives and plan_launch_week take an optional email (needs consent)." + SUBMIT_HINT + OTHER_SETS,
+  },
+  prices: {
+    title: "Stepthrough prices (GPU, LLM API, startup credits)",
+    instructions: "Prices and AI infrastructure data from Stepthrough, no email to read: gpu_prices and gpu_price_compare (USD per GPU-hour), llm_api_prices and llm_price_compare " +
+      "(USD per 1M tokens), search_startup_programs and upcoming_deadlines (cloud credits, grants, accelerators), search_data_centers and data_center_stats, search_open_source_ai " +
+      "and open_source_ai_stats. Estimates are labelled. subscribe_deadline_reminders captures an email. Providers can submit: submit_gpu_price, submit_program, submit_data_center, " +
+      "submit_open_source_ai (reviewed before they are served). request_api_key emails a free data key." + SUBMIT_HINT + OTHER_SETS,
+  },
+  careers: {
+    title: "Stepthrough careers and learning (AI jobs, training, events)",
+    instructions: "AI careers and learning on Stepthrough: the AI jobs board (search_jobs, get_job, apply_to_job; employers post_job, close_job, extend_job, email-confirmed), " +
+      "AI training (search_training, training_stats, submit_training), AI speakers and events (search_ai_speakers, search_ai_events, submit_ai_speaker, submit_ai_event), " +
+      "prompt and agent templates (search_ai_templates, ai_templates_stats, submit_ai_template) and AI creators (search_ai_creators, ai_creators_stats; submit_ai_creator " +
+      "for creators listing themselves). Use dry_run first on submit tools. No contact details are served." + SUBMIT_HINT + OTHER_SETS,
+  },
+};
+const SET_TOOLS: Record<string, typeof TOOLS> = Object.fromEntries(Object.entries(SET_NAMES).map(([k, v]) => [k, TOOLS.filter((t) => v.includes(t.name))]));
+function toolSet(req: Request): string {
+  const u = new URL(req.url);
+  const s = (u.searchParams.get("set") || u.pathname.split("/").filter(Boolean).pop() || "").toLowerCase();
+  return SET_NAMES[s] ? s : "";
+}
+
 // ---- the live directory (cards by host), cached for 15 minutes per instance
 type Card = { slug: string; cat: string; name: string; url: string; page?: string };
 let dirCache: { at: number; byHost: Map<string, Card> } | null = null;
@@ -613,18 +672,24 @@ async function handle(msg: Rpc, req: Request): Promise<unknown | null> {
   }
   const isNote = !("id" in msg) || msg.id === undefined;
   const p = msg.params || {};
+  const set = toolSet(req);
   let result: unknown;
   switch (msg.method) {
     case "initialize": {
       const asked = String(p.protocolVersion || "");
-      result = { protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0], capabilities: { tools: { listChanged: false } }, serverInfo: SERVER, instructions: INSTRUCTIONS + AICR_INSTRUCTIONS };
+      result = { protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0], capabilities: { tools: { listChanged: false } }, serverInfo: set ? { ...SERVER, name: SERVER.name + "-" + set, title: SET_INFO[set].title } : SERVER, instructions: set ? SET_INFO[set].instructions : INSTRUCTIONS + AICR_INSTRUCTIONS };
       break;
     }
     case "ping": result = {}; break;
-    case "tools/list": result = { tools: TOOLS }; break;
+    case "tools/list": result = { tools: set ? SET_TOOLS[set] : TOOLS }; break;
     case "tools/call": {
       const name = String(p.name || "");
       const args = (p.arguments && typeof p.arguments === "object" ? p.arguments : {}) as Record<string, unknown>;
+      if (set && !SET_NAMES[set].includes(name)) {
+        const homes = Object.keys(SET_NAMES).filter((k) => SET_NAMES[k].includes(name));
+        return isNote ? null : rpcErr(msg.id, -32602, "Unknown tool in the '" + set + "' tool set: " + name + ". Tools here: " + SET_NAMES[set].join(", ") + "." +
+          (homes.length ? " " + name + " is on " + homes.map(SET_URL).join(" and ") + " and on https://ynteractive.com/mcp (all tools)." : ""));
+      }
       const r = await callTool(name, args, req);
       if (!r) return isNote ? null : rpcErr(msg.id, -32602, "Unknown tool: " + name + ". Tools: submit_tool, check_status, list_categories, find_maker_resources, find_launch_directories, generate_listing_copy, generate_llms_txt, plan_launch_week, find_alternatives, search_ai_tools, ai_tools_stats, submit_mcp_server, submit_automation_template, " + [...MAKER_DATA_NAMES, ...DATA_CENTER_NAMES, ...LLM_TOOL_NAMES, ...SP_NAMES, ...AI_CREATOR_NAMES, "request_api_key", ...TRAINING_NAMES, ...AI_EVENT_NAMES, ...TEMPLATE_NAMES, ...GPU_TOOL_NAMES, ...EXTRA_TOOL_NAMES].join(", "));
       result = r;
@@ -659,7 +724,7 @@ serve(async (req) => {
   if (req.method === "DELETE") return new Response(null, { status: 405, headers: { ...CORS, Allow: "POST" } });
   if (req.method === "GET") {
     // No server-to-client stream (stateless server): 405 per the Streamable HTTP spec, with a short note for people.
-    return new Response(JSON.stringify({ name: SERVER.title, mcp: "POST JSON-RPC 2.0 here (Streamable HTTP, stateless). Tools: submit_tool, check_status, list_categories, find_maker_resources, find_launch_directories, generate_listing_copy, generate_llms_txt, plan_launch_week, find_alternatives, search_ai_tools, ai_tools_stats, submit_mcp_server, submit_automation_template, " + [...MAKER_DATA_NAMES, ...DATA_CENTER_NAMES, ...LLM_TOOL_NAMES, ...SP_NAMES, ...AI_CREATOR_NAMES, "request_api_key", ...TRAINING_NAMES, ...AI_EVENT_NAMES, ...TEMPLATE_NAMES, ...GPU_TOOL_NAMES, ...EXTRA_TOOL_NAMES].join(", ") + ".", docs: SERVER.websiteUrl }), { status: 405, headers: { ...CORS, Allow: "POST", "Content-Type": "application/json" } });
+    return new Response(JSON.stringify({ name: SERVER.title, tool_sets: Object.fromEntries(Object.keys(SET_NAMES).map((k) => [k, SET_URL(k)])), mcp: "POST JSON-RPC 2.0 here (Streamable HTTP, stateless). Tools: submit_tool, check_status, list_categories, find_maker_resources, find_launch_directories, generate_listing_copy, generate_llms_txt, plan_launch_week, find_alternatives, search_ai_tools, ai_tools_stats, submit_mcp_server, submit_automation_template, " + [...MAKER_DATA_NAMES, ...DATA_CENTER_NAMES, ...LLM_TOOL_NAMES, ...SP_NAMES, ...AI_CREATOR_NAMES, "request_api_key", ...TRAINING_NAMES, ...AI_EVENT_NAMES, ...TEMPLATE_NAMES, ...GPU_TOOL_NAMES, ...EXTRA_TOOL_NAMES].join(", ") + ".", docs: SERVER.websiteUrl }), { status: 405, headers: { ...CORS, Allow: "POST", "Content-Type": "application/json" } });
   }
   if (req.method !== "POST") return json(rpcErr(null, -32600, "Use POST"), 405);
   let payload: unknown;

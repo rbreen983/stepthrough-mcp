@@ -1,7 +1,9 @@
 name: Publish MCP server to the official MCP Registry
 
-# Lists this server at registry.modelcontextprotocol.io as io.github.rbreen983/stepthrough-mcp, from server.json.
-# Run by hand (Actions tab or `gh workflow run publish-mcp-registry.yml`) after bumping "version" in server.json.
+# Lists the Stepthrough tool sets at registry.modelcontextprotocol.io: server.json (io.github.rbreen983/stepthrough-mcp, the
+# submit set) and servers/<set>/server.json (stepthrough-data-mcp, -prices-mcp, -careers-mcp). Run by hand (Actions tab or
+# `gh workflow run publish-mcp-registry.yml`) after bumping "version" in a file. A file whose version is already published
+# is skipped; any other error fails the run.
 on:
   workflow_dispatch:
 
@@ -34,4 +36,17 @@ jobs:
       - name: Log in (GitHub OIDC)
         run: ./mcp-publisher login github-oidc
       - name: Publish
-        run: ./mcp-publisher publish
+        run: |
+          set -uo pipefail
+          failed=0
+          for f in server.json servers/*/server.json; do
+            echo "::group::$f"
+            out=$(./mcp-publisher publish "$f" 2>&1); code=$?
+            echo "$out"
+            if [ $code -ne 0 ]; then
+              if echo "$out" | grep -qiE 'already exists|duplicate|cannot publish.*version'; then echo "$f: this version is already published, skipped"
+              else failed=1; fi
+            fi
+            echo "::endgroup::"
+          done
+          exit $failed

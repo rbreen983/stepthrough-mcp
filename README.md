@@ -1,13 +1,33 @@
 # Stepthrough MCP server: AI tools directory + free maker and AI data
 
-A remote MCP server with 70 tools. An AI agent can submit an AI tool to the free
+**To submit an AI tool, MCP server or automation template, connect `https://ynteractive.com/mcp?set=submit`** (12 tools).
+
+## Tool sets
+
+Some clients (Cursor, for one) cap the number of tools at about 40, and agents pick tools more reliably from a short list.
+The same server serves focused sets by query string. Each is its own MCP Registry entry:
+
+| Set | URL | Tools | Registry name |
+| --- | --- | --- | --- |
+| submit | `https://ynteractive.com/mcp?set=submit` | 12: `submit_tool`, `submit_mcp_server`, `submit_automation_template`, `check_status`, `list_categories`, `search_ai_tools`, `match_directories`, `check_launch_readiness`, `find_launch_directories`, `generate_listing_copy`, `generate_llms_txt`, `request_feature` | `io.github.rbreen983/stepthrough-mcp` (2.0.0+) |
+| data | `https://ynteractive.com/mcp?set=data` | 24: directory and market data, launch-directory data, AI visibility, `request_api_key` | `io.github.rbreen983/stepthrough-data-mcp` |
+| prices | `https://ynteractive.com/mcp?set=prices` | 16: GPU and LLM API prices, startup credits and grants, AI data centers, open-source AI | `io.github.rbreen983/stepthrough-prices-mcp` |
+| careers | `https://ynteractive.com/mcp?set=careers` | 19: AI jobs, training, events and speakers, prompt and agent templates, AI creators | `io.github.rbreen983/stepthrough-careers-mcp` |
+| all | `https://ynteractive.com/mcp` | 70: every tool below (unchanged; existing configs keep working) | |
+
+A tool called on a set it is not in returns a JSON-RPC error (-32602) that names the set it is on. `tools/list` on any
+set is the live list.
+
+## All tools
+
+The full server has 70 tools. An AI agent can submit an AI tool to the free
 [Stepthrough AI tools directory](https://ynteractive.com/content/ai-tools) (submissions are checked before listing),
 search it, find checked and dated places to launch an app, and read the other Stepthrough datasets: startup credits and
 grants, GPU cloud and LLM API prices, AI training, prompt and agent templates, AI creators, AI events and speakers, an AI
 jobs board, open-source AI projects and AI data centers. Most datasets also take free submissions from the people they
 list.
 
-- **Endpoint:** `https://ynteractive.com/mcp` (the older `https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp` URL keeps working; the new one also works with mcp-remote and the TypeScript/Python SDKs)
+- **Endpoint:** `https://ynteractive.com/mcp?set=submit` for submitting, the other sets above, or `https://ynteractive.com/mcp` for all tools (the older `https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp` URL keeps working; the new one also works with mcp-remote and the TypeScript/Python SDKs)
 - **Transport:** Streamable HTTP (stateless JSON answers; no SSE stream, so `GET` returns 405)
 - **Auth:** none. Free, no account. Most tools need no key. The directory data tools marked *(key)* below return a preview
   (the first 10 rows, page 1) without a key; a free data API key by email (`request_api_key`, or
@@ -96,7 +116,7 @@ connect it.
 ### Claude Code
 
 ```bash
-claude mcp add --transport http stepthrough https://ynteractive.com/mcp
+claude mcp add --transport http stepthrough-submit "https://ynteractive.com/mcp?set=submit"
 ```
 
 ### Claude Desktop / claude.ai
@@ -108,9 +128,9 @@ Or, in `claude_desktop_config.json`, through the `mcp-remote` bridge:
 ```json
 {
   "mcpServers": {
-    "stepthrough": {
+    "stepthrough-submit": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://ynteractive.com/mcp"]
+      "args": ["-y", "mcp-remote", "https://ynteractive.com/mcp?set=submit"]
     }
   }
 }
@@ -123,8 +143,8 @@ Or, in `claude_desktop_config.json`, through the `mcp-remote` bridge:
 ```json
 {
   "mcpServers": {
-    "stepthrough": {
-      "url": "https://ynteractive.com/mcp"
+    "stepthrough-submit": {
+      "url": "https://ynteractive.com/mcp?set=submit"
     }
   }
 }
@@ -137,9 +157,9 @@ Or, in `claude_desktop_config.json`, through the `mcp-remote` bridge:
 ```json
 {
   "servers": {
-    "stepthrough": {
+    "stepthrough-submit": {
       "type": "http",
-      "url": "https://ynteractive.com/mcp"
+      "url": "https://ynteractive.com/mcp?set=submit"
     }
   }
 }
@@ -152,8 +172,8 @@ Or, in `claude_desktop_config.json`, through the `mcp-remote` bridge:
 ```json
 {
   "mcpServers": {
-    "stepthrough": {
-      "serverUrl": "https://ynteractive.com/mcp"
+    "stepthrough-submit": {
+      "serverUrl": "https://ynteractive.com/mcp?set=submit"
     }
   }
 }
@@ -392,7 +412,9 @@ is never stored in this repo.
 
 ## Registry
 
-`server.json` follows the official MCP registry format (`io.github.rbreen983/stepthrough-mcp`).
+`server.json` follows the official MCP registry format (`io.github.rbreen983/stepthrough-mcp`, the submit set from
+2.0.0). `servers/data`, `servers/prices` and `servers/careers` hold the other sets' `server.json`. The
+`publish-mcp-registry.yml` workflow publishes every file and skips versions already published.
 
 ## License
 
