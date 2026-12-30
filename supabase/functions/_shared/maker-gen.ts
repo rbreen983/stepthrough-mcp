@@ -9,10 +9,10 @@
 //     short description; the full pack is emailed.
 //   llms-txt-generator  ynteractive.com/tools/llms-txt-generator    POST /functions/v1/llms-txt-generator
 //     Reads the homepage, robots.txt and sitemap and writes an llms.txt (llmstxt.org format) that links only URLs
-//     found on the site. The API answers with the first lines; the full file (attached) and an install note are emailed.
+//     found on the site. The API answers with the first lines; an install note and a link to the full file (hosted result page) are emailed.
 //
-// Both: email required; Maker Notes opt-in by default (form shows CONSENT next to the button; API/MCP callers can send
-// newsletter_opt_in=false). An unsubscribed address is never re-added. Results go out through Resend.
+// Both: email required; the address joins Maker Notes (form shows CONSENT next to the button; Dec 28 2026 (Robert: "if it's possible, we need to force opt-in. We are providing a value here."):
+// newsletter_opt_in=false is ignored). An unsubscribed address is never re-added. Results go out through Resend.
 // Safety: only public http(s) URLs on real domain names, every redirect re-checked, and every host's DNS answers
 // checked against private/internal ranges (no SSRF). Pages capped at 600 KB, 8 s per fetch.
 // Cost: the cheapest current Claude model (MAKER_GEN_MODEL, default claude-haiku-5-5), input capped (~6k chars of page
@@ -21,7 +21,7 @@
 // Table: supabase/maker-gen.sql (maker_generations). Secrets: Claude (or ANTHROPIC_API_KEY), RESEND_API_KEY.
 import { db, opsLog } from "./ops/core.ts";
 import { CATEGORY_NAMES } from "./ai-tool-categories.ts";
-import { linkedinAsk, type LinkedInAsk } from "./linkedin-ask.ts";
+import { resultToken, resultUrl, sendToolMail, toolMail } from "./tool-email.ts";
 
 export type GenTool = "listing-copy" | "llms-txt-generator";
 export const CONSENT = "We'll email your results and add you to Maker Notes, our free weekly tips. Unsubscribe anytime.";
@@ -32,13 +32,8 @@ export const PAGES: Record<GenTool, string> = {
 const NAMES: Record<GenTool, string> = { "listing-copy": "Listing Copy Generator", "llms-txt-generator": "llms.txt Generator" };
 const MODEL = Deno.env.get("MAKER_GEN_MODEL") || "claude-haiku-5-5";
 const API_KEY = Deno.env.get("ANTHROPIC_API_KEY") || Deno.env.get("Claude") || "";
-const RESEND_KEY = Deno.env.get("RESEND_API_KEY") ?? "";
-const FROM = "Robert at Ynteractive <makernotes@ynteractive.com>";
-const REPLY_TO = "rbreen@ynteractive.com";
-const UNSUB_FN = (Deno.env.get("SUPABASE_URL") || "https://jlofvdsritonrhigsqjf.supabase.co").replace(/\/+$/, "") + "/functions/v1/newsletter-unsubscribe";
 const SUBMIT = "https://ynteractive.com/content/ai-tools/submit";
 const VCHECK = "https://ynteractive.com/tools/ai-visibility-check";
-const ADDR = "Ynteractive LLC, 710 West Chocolate Avenue #1031, Hershey, PA 17033";
 const UA = "Mozilla/5.0 (compatible; YnteractiveMakerTools/1.0; +https://ynteractive.com/tools/listing-copy)";
 const LIMIT_IP_HOUR = 5, LIMIT_EMAIL_DAY = 4, LIMIT_ALL_DAY = 300;
 const CACHE_MS = 24 * 3600_000;
@@ -79,7 +74,7 @@ function privateV6(ip: string): boolean {
   return /^(fc|fd|fe8|fe9|fea|feb|ff)/.test(s) || s.startsWith("64:ff9b:") || s.startsWith("2001:db8") || s.startsWith("::ffff:");
 }
 /** false when the host resolves to any private/internal address. If DNS lookups are not available, the name rules in normUrl stand. */
-async function publicDns(host: string): Promise<boolean> {
+export async function publicDns(host: string): Promise<boolean> {
   // deno-lint-ignore no-explicit-any
   const resolve = (Deno as any).resolveDns as undefined | ((h: string, t: string) => Promise<string[]>);
   if (typeof resolve !== "function") return true;
@@ -316,57 +311,38 @@ export function keepKnownLinks(md: string, allowed: string[]): string {
 }
 
 // ------------------------------------------------------------------ email
-function wrap(inner: string, unsubUrl: string | null, ask: LinkedInAsk = null) {
-  return `<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:640px;color:#1d2430;line-height:1.5">${inner}
-${ask ? ask.html + "\n" : ""}<p>Robert Breen<br>Ynteractive</p>
-<hr style="border:none;border-top:1px solid #eee;margin:20px 0">
-<p style="color:#777;font-size:12px">${unsubUrl ? `You asked for this and chose to get Maker Notes, our free weekly tips for makers. <a href="${unsubUrl}">Unsubscribe</a> anytime.` : "You asked for this. You are not on our mailing list."}<br>${ADDR}</p></div>`;
-}
-const box = (label: string, val: string) => `<p style="margin:14px 0 4px"><b>${esc(label)}</b></p><div style="padding:10px 12px;border:1px solid #d8e2ee;border-radius:8px;background:#f6f9fc;white-space:pre-wrap">${esc(val)}</div>`;
-const footText = (unsubUrl: string | null, ask: LinkedInAsk = null) => `\n${ask ? ask.text + "\n\n" : ""}Robert Breen, Ynteractive\n\n${unsubUrl ? "You chose to get Maker Notes. Unsubscribe: " + unsubUrl : "You are not on our mailing list."}\n${ADDR}\n`;
-
-function listingEmail(domain: string, c: ListingCopy, unsubUrl: string | null, ask: LinkedInAsk = null) {
-  const items: [string, string][] = [
-    ["One-liner (max 60 characters)", c.one_liner],
-    ["Short description (max 160 characters)", c.short_description],
-    ["Long description (about 80 words)", c.long_description],
-    ["Categories", c.categories.join(", ")],
-    ["Tags", c.tags.join(", ")],
-    ["Who it's for", c.who_its_for],
-    ["Product Hunt tagline (max 60)", c.product_hunt.tagline],
-    ["Product Hunt description (max 260)", c.product_hunt.description],
-    ["Product Hunt maker's first comment", c.product_hunt.first_comment],
-    ["G2 / Capterra-style review sites", c.review_sites.description],
-    ["Our AI tools directory: category", c.ynteractive.category],
-    ["Our AI tools directory: description (max 300)", c.ynteractive.description],
-  ];
-  const html = wrap(`<p>Hi,</p>
-<p>Here is your listing copy pack for <b>${esc(domain)}</b>, ready to paste into directories. It is written only from your public homepage${c.name ? ` (${esc(c.name)})` : ""}, so read it once and fix anything we got wrong before you post.</p>
-${items.map(([k, v]) => box(k, v)).join("\n")}
-<p style="margin-top:18px"><b>Use it now:</b> <a href="${SUBMIT}">submit your tool to our AI tools directory</a> (free, 1-minute form) with the category and description above. Then check how AI assistants see your site with our <a href="${VCHECK}">free AI visibility check</a>.</p>
-<p>Want new copy after a site change? <a href="${PAGES["listing-copy"]}">Run it again</a>.</p>`, unsubUrl, ask);
-  const text = `Your listing copy pack for ${domain}\n(Written only from your public homepage; check it before you post.)\n\n` +
-    items.map(([k, v]) => `${k}:\n${v}`).join("\n\n") +
-    `\n\nSubmit to our AI tools directory (free): ${SUBMIT}\nFree AI visibility check: ${VCHECK}\nRun it again: ${PAGES["listing-copy"]}\n` + footText(unsubUrl, ask);
-  return { subject: `Your listing copy pack for ${domain}`, html, text, attachments: [] as { filename: string; content: string }[] };
+// Dec 26 2026 deliverability, round 2: short personal email, no attachment, links only on ynteractive.com. The full
+// pack / the whole llms.txt (with a download button) is on the hosted result page (_shared/tool-email.ts, tool-result).
+function listingEmail(domain: string, c: ListingCopy, unsubToken: string | null, resultLink: string) {
+  const body = toolMail({
+    intro: `Here is your listing copy pack for ${domain}, ready to paste into directories. It is written only from your public homepage, so read it once and fix anything we got wrong before you post.`,
+    itemsLead: "Your one-liner and short description:",
+    items: [c.one_liner, c.short_description],
+    note: "The full pack has the long description, categories, tags, who it's for, and versions for Product Hunt, G2-style review sites and our AI tools directory, each with a copy button.",
+    result: { url: resultLink, label: "Open your full listing copy pack" },
+    again: { url: SUBMIT, label: "list your tool free in our AI tools directory", lead: "Ready to use it?" },
+    unsubToken,
+    asked: "this copy pack",
+  });
+  return { subject: `Your listing copy pack for ${domain}`, ...body };
 }
 
-function llmsEmail(domain: string, file: string, unsubUrl: string | null, ask: LinkedInAsk = null) {
-  const html = wrap(`<p>Hi,</p>
-<p>Here is your <b>llms.txt</b> for <b>${esc(domain)}</b>. It is attached as a file and copied below. Every link in it is a page we found on your site (homepage links and sitemap).</p>
-<p><b>How to install it (5 minutes):</b></p>
-<ol>
-<li>Read it once. Fix any description that is off, and add pages we missed (docs, pricing, API).</li>
-<li>Save it as a plain-text file named <code>llms.txt</code> at the root of your site, so it opens at <code>https://${esc(domain)}/llms.txt</code>. Common places: the <code>public/</code> folder (Next.js, Vite, Astro, Netlify, Vercel), the site root via your host's file manager or FTP (WordPress), or a hosted-file or redirect setting (Webflow, Framer, Wix; check your builder's help).</li>
-<li>Open that URL in a browser and check it shows as plain text, not your 404 page.</li>
-<li>Update it when you add important pages.</li>
-</ol>
-<p>llms.txt is a proposed standard (llmstxt.org). Some AI tools and agents read it; it does not replace a sitemap or good page titles. To check the rest, run our <a href="${VCHECK}">free AI visibility check</a>.</p>
-<pre style="padding:12px;border:1px solid #d8e2ee;border-radius:8px;background:#f6f9fc;white-space:pre-wrap;font-size:13px">${esc(file)}</pre>
-<p>Building an AI tool? <a href="${SUBMIT}">List it free in our AI tools directory</a>.</p>`, unsubUrl, ask);
-  const text = `Your llms.txt for ${domain} (also attached)\n\nInstall: save it as llms.txt at your site root so it opens at https://${domain}/llms.txt (public/ folder for Next.js, Vite, Astro, Netlify, Vercel; file manager or FTP for WordPress; your builder's hosted-file setting for Webflow, Framer, Wix). Open the URL and check it shows as plain text.\n\n----- llms.txt -----\n${file}\n--------------------\n\nFree AI visibility check: ${VCHECK}\nList your AI tool free: ${SUBMIT}\n` + footText(unsubUrl, ask);
-  const b64 = btoa(String.fromCharCode(...new TextEncoder().encode(file)));
-  return { subject: `Your llms.txt for ${domain}`, html, text, attachments: [{ filename: "llms.txt", content: b64 }] };
+function llmsEmail(domain: string, file: string, unsubToken: string | null, resultLink: string) {
+  const lines = file.split("\n").length;
+  const body = toolMail({
+    intro: `Your llms.txt for ${domain} is ready (${lines} lines). Every link in it is a page we found on your site.`,
+    itemsLead: "To install it (about 5 minutes):",
+    items: [
+      "Open it, read it once and fix any description that is off.",
+      `Save it as a plain-text file named llms.txt at the root of your site, so it opens at ${domain}/llms.txt.`,
+      "Open that address in a browser and check it shows as plain text, not your 404 page.",
+    ],
+    result: { url: resultLink, label: "Open and download your llms.txt" },
+    again: { url: VCHECK, label: "free AI visibility check", lead: "To check the rest of your site, run our" },
+    unsubToken,
+    asked: "this file",
+  });
+  return { subject: `Your llms.txt for ${domain}`, ...body };
 }
 
 // ------------------------------------------------------------------ Maker Notes
@@ -402,7 +378,8 @@ export async function runGen(tool: GenTool, b: GenInput, req: Request, channel: 
   if (!EMAIL_RE.test(email) || email.length > 254) return fail(400, "Enter a valid email address (we email the full result there).");
   if (!u) return fail(400, "Enter your app's public website, like https://yourapp.com.");
   const desc = tool === "listing-copy" ? String(b.description ?? "").replace(/\s+/g, " ").trim().slice(0, 300) : "";
-  const optIn = !(b.newsletter_opt_in === false || String(b.newsletter_opt_in).toLowerCase() === "false");
+  const optIn = true; // Dec 28 2026 (Robert: "if it's possible, we need to force opt-in. We are providing a value here."): an email always joins Maker Notes;
+  // newsletter_opt_in=false is ignored. An unsubscribed address is never re-added (joinMakerNotes) and send time skips suppressed/bounced.
   const via = String(b.via ?? "").slice(0, 100) || null;
   const src = (String(b.src ?? "").slice(0, 80) || channel);
   const ip = (req.headers.get("cf-connecting-ip") || req.headers.get("x-forwarded-for") || "").split(",")[0].trim();
@@ -459,26 +436,15 @@ export async function runGen(tool: GenTool, b: GenInput, req: Request, channel: 
 
   const { data: ins } = await db().from("maker_generations").insert({ tool, email, url: u.toString(), domain, ip_hash: ipHash, src, via, channel, opt_in: optIn, status: "generated", result, cache_key: key, model: MODEL, input_tokens: inTok || null, output_tokens: outTok || null }).select("id").single();
 
-  let emailed = false, err = "", newsletter = optIn ? "" : "not added (newsletter_opt_in=false)";
+  let emailed = false, err = "", newsletter = "", resultsPage = "";
   try {
     let token: string | null = null;
     if (optIn) { const j = await joinMakerNotes(email, tool, u, channel); token = j.token; newsletter = j.state; }
-    const unsub = token ? UNSUB_FN + "?t=" + token : null;
-    const ask = await linkedinAsk();
-    const m = tool === "listing-copy" ? listingEmail(domain, result as unknown as ListingCopy, unsub, ask) : llmsEmail(domain, String(result.file), unsub, ask);
-    if (!RESEND_KEY) throw new Error("no RESEND_API_KEY");
-    const res = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${RESEND_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        from: FROM, to: [email], reply_to: REPLY_TO, subject: m.subject, html: m.html, text: m.text,
-        ...(m.attachments.length ? { attachments: m.attachments } : {}),
-        ...(unsub ? { headers: { "List-Unsubscribe": "<" + unsub + ">, <mailto:rbreen@ynteractive.com?subject=unsubscribe>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } } : {}),
-        tags: [{ name: "kind", value: tool.replace(/[^a-z0-9_-]/g, "_") }],
-      }),
-    });
-    const out = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(`${res.status} ${JSON.stringify(out).slice(0, 160)}`);
+    const link = resultUrl(ins?.id ? await resultToken("mg", ins.id) : null, PAGES[tool]);
+    const m = tool === "listing-copy" ? listingEmail(domain, result as unknown as ListingCopy, token, link) : llmsEmail(domain, String(result.file), token, link);
+    const id = await sendToolMail(email, m.subject, m, token, [{ name: "kind", value: tool.replace(/[^a-z0-9_-]/g, "_") }]);
+    const out = { id };
+    if (link !== PAGES[tool]) resultsPage = link;
     emailed = true;
     if (ins?.id) await db().from("maker_generations").update({ status: "emailed", resend_id: out.id ?? null, newsletter }).eq("id", ins.id);
   } catch (e) {
@@ -487,17 +453,17 @@ export async function runGen(tool: GenTool, b: GenInput, req: Request, channel: 
   }
   await opsLog("maker-gen", emailed ? "emailed" : "email_failed", false, { tool, domain, channel, err: err || undefined }, email).catch(() => {});
 
-  const body: Record<string, unknown> = { ok: true, tool, domain, emailed, emailed_to: emailed ? email : undefined, newsletter: newsletter || undefined, page: PAGES[tool] };
+  const body: Record<string, unknown> = { ok: true, tool, domain, emailed, emailed_to: emailed ? email : undefined, newsletter: newsletter || undefined, page: PAGES[tool], results_page: resultsPage || undefined };
   if (tool === "listing-copy") {
     const c = result as unknown as ListingCopy;
     body.one_liner = c.one_liner;
     body.short_description = c.short_description;
-    body.full_pack = emailed ? "The full pack (long description, categories, tags, who it's for, Product Hunt, G2-style and AI tools directory versions) was emailed." : "We could not email the full pack. Please try again later.";
+    body.full_pack = emailed ? "Emailed: a link to the full pack (long description, categories, tags, who it's for, Product Hunt, G2-style and AI tools directory versions) on ynteractive.com." : "We could not email the full pack. Please try again later.";
   } else {
     const lines = String(result.file).split("\n");
     body.preview = lines.slice(0, 8).join("\n");
     body.total_lines = lines.length;
-    body.full_file = emailed ? "The full llms.txt (attached) and an install note were emailed." : "We could not email the full file. Please try again later.";
+    body.full_file = emailed ? "Emailed: an install note and a link to the full llms.txt (with a download) on ynteractive.com." : "We could not email the full file. Please try again later.";
   }
   return { status: 200, body };
 }
@@ -510,7 +476,7 @@ export function describe(tool: GenTool) {
       url: "required: the app's public website (https://yourapp.com)",
       email: "required: where we email the full result",
       ...(tool === "listing-copy" ? { description: "optional: a short description of the app (max 300 characters); helps when the homepage says little" } : {}),
-      newsletter_opt_in: "optional, default true: also join Maker Notes, our free weekly tips for makers (unsubscribe anytime). Send false to decline; the result is still emailed.",
+      newsletter_opt_in: "Ignored, always true: an email here includes Maker Notes, our free weekly email for makers; unsubscribe anytime from any issue.",
       via: "optional: the agent or service calling, e.g. 'Claude'",
     },
     returns: tool === "listing-copy" ? "one_liner and short_description; the full pack is emailed" : "the first lines of the llms.txt; the full file is emailed",

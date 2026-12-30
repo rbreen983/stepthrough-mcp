@@ -1,25 +1,89 @@
-# Stepthrough MCP server: AI tools directory + free maker resources
+# Stepthrough MCP server: AI tools directory + free maker and AI data
 
-A small remote MCP server that lets an AI agent submit an AI tool to the free
-[Stepthrough AI tools directory](https://ynteractive.com/content/ai-tools) (submissions are checked before listing), check whether a tool is listed, and get
-the exact category names. It also helps makers of any app (AI, SaaS, mobile, dev tools): `find_launch_directories`
-returns checked and dated launch directories, and `find_maker_resources` covers 11 checked and dated lists: launch
-directories, grants, cloud credits, startup perks, accelerators, hackathons, newsletters and podcasts, maker
-communities, GitHub awesome lists, integration marketplaces, and events and demo days.
-Two free generators write launch material from a site: `generate_listing_copy` (directory listing copy) and
-`generate_llms_txt` (an llms.txt). And `ai_tools_stats` returns citable, aggregate numbers about the directory: what
-makers list and how they submit.
+A remote MCP server with 70 tools. An AI agent can submit an AI tool to the free
+[Stepthrough AI tools directory](https://ynteractive.com/content/ai-tools) (submissions are checked before listing),
+search it, find checked and dated places to launch an app, and read the other Stepthrough datasets: startup credits and
+grants, GPU cloud and LLM API prices, AI training, prompt and agent templates, AI creators, AI events and speakers, an AI
+jobs board, open-source AI projects and AI data centers. Most datasets also take free submissions from the people they
+list.
 
 - **Endpoint:** `https://ynteractive.com/mcp` (the older `https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp` URL keeps working; the new one also works with mcp-remote and the TypeScript/Python SDKs)
 - **Transport:** Streamable HTTP (stateless JSON answers; no SSE stream, so `GET` returns 405)
-- **Auth:** none. No key, no account, free.
-- **Tools:** `submit_tool`, `check_status`, `list_categories`, `find_maker_resources`, `find_launch_directories`,
-  `generate_listing_copy`, `generate_llms_txt`, `ai_tools_stats`
+- **Auth:** none. Free, no account. Most tools need no key. The directory data tools marked *(key)* below return a preview
+  (the first 10 rows, page 1) without a key; a free data API key by email (`request_api_key`, or
+  [ynteractive.com/content/data-api-key](https://ynteractive.com/content/data-api-key)) gives full results and paging.
+- **Citing the data:** the stats tools return counts only (no personal data), with an as-of date and the counting method,
+  so an answer can cite them. Link to [ynteractive.com/tools/ai-tools-stats](https://ynteractive.com/tools/ai-tools-stats)
+  for directory numbers; `dataset_catalog` and `data_freshness` give each dataset's record count, source and check dates.
 - **Prefer a form?** People can use [ynteractive.com/content/ai-tools/submit](https://ynteractive.com/content/ai-tools/submit).
   The plain HTTP API is documented at [ynteractive.com/content/ai-tools/submit-api](https://ynteractive.com/content/ai-tools/submit-api).
 
-Every submission is checked (site reachable, an AI tool, not spam or a duplicate). We email the contact address, usually within a day or two, and a free
-listing goes live only after the maker replies to that email. We never list gambling, crypto or adult tools.
+Every AI tool submission is checked (site reachable, an AI tool, not spam or a duplicate). We email the contact address,
+usually within a day or two, and a free listing goes live only after the maker replies to that email. We never list
+gambling, crypto or adult tools. Submissions to the other lists are reviewed or confirmed by email before they show.
+
+Tools that email a result only do so to an address the person gave. Some of them also add that address to Maker Notes,
+our free weekly email (unsubscribe in one click); each tool's description says when, and how to decline.
+
+## What it offers
+
+The live list is always `tools/list`. Grouped by product:
+
+**AI tools directory**
+`submit_tool`, `check_status`, `list_categories`, `search_ai_tools`, `find_alternatives`, `submit_mcp_server`,
+`submit_automation_template`
+
+**Launch help for any app (AI, SaaS, mobile, dev tools)**
+`find_launch_directories`, `find_maker_resources` (11 checked and dated lists: launch directories, grants, cloud credits,
+startup perks, accelerators, hackathons, newsletters and podcasts, communities, GitHub awesome lists, integration
+marketplaces, events), `match_directories`, `check_launch_readiness`, `plan_launch_week`, `generate_listing_copy`,
+`generate_llms_txt`
+
+**Launch directory data** *(key)*
+`free_dofollow_directories`, `directories_by_dr`, `directories_accepting_api`, `dead_directories`, `directory_changes`
+
+**AI tools directory stats and pricing data**
+`ai_tools_stats`; *(key)*: `category_size`, `free_tier_share`, `new_tools_per_week`, `category_growth`,
+`pricing_benchmark`, `price_lookup`, `trial_length_benchmark`, `pricing_model_mix`, `get_dr`, `dr_percentile`
+
+**Dataset info and data API key**
+`dataset_catalog`, `data_freshness`, `request_api_key`, `request_feature`
+
+**AI visibility check**
+`check_ai_visibility` (reads a site's public homepage, robots.txt and llms.txt), `ai_visibility_stats`
+
+**Startup credits, grants and accelerators**
+`search_startup_programs`, `upcoming_deadlines`, `subscribe_deadline_reminders`, `submit_program`
+
+**GPU cloud prices**
+`gpu_prices`, `gpu_price_compare`, `submit_gpu_price`
+
+**LLM API prices**
+`llm_api_prices`, `llm_price_compare`
+
+**AI training**
+`search_training`, `training_stats`, `submit_training`
+
+**Prompt and agent templates**
+`search_ai_templates`, `ai_templates_stats`, `submit_ai_template`
+
+**AI creators and educators**
+`search_ai_creators`, `ai_creators_stats`, `submit_ai_creator`
+
+**AI events and speakers**
+`search_ai_events`, `search_ai_speakers`, `submit_ai_event`, `submit_ai_speaker`
+
+**AI jobs board**
+`search_jobs`, `get_job`, `apply_to_job`, `post_job`, `close_job`, `extend_job`
+
+**Open-source AI projects**
+`search_open_source_ai`, `open_source_ai_stats`, `submit_open_source_ai`
+
+**AI data centers**
+`search_data_centers`, `data_center_stats`, `submit_data_center`
+
+The sections under [Tool details](#tool-details) document the original directory and launch tools in full. For every
+other tool, the input schema and description in `tools/list` are the reference.
 
 ## Try it on Glama
 
@@ -100,7 +164,7 @@ Or, in `claude_desktop_config.json`, through the `mcp-remote` bridge:
 Point any MCP client that supports Streamable HTTP at the endpoint URL. Clients that only speak stdio can use
 `npx -y mcp-remote <endpoint>`.
 
-## Tools
+## Tool details
 
 All tools return JSON in `structuredContent` (and the same JSON as text in `content`). `isError` is true when
 `ok` is false.
@@ -318,6 +382,9 @@ Ready-made agent skills that use these tools (launch checklist, grants and credi
 - `ai-tools-stats/handler.ts`: the stats (build snapshot + live `ai_tools_submission_stats()`, see `supabase/ai-tools-stats.sql`) and the report opt-in
 - `submit-tool/handler.ts`: the shared validation, dedupe and rate limits (also behind the plain HTTP submit API)
 - `_shared/`: category list and small helpers. `_shared/ops/*` are trimmed copies of private helper modules.
+
+`mcp/index.ts` is synced from the live server and imports more `_shared` modules (the newer datasets, jobs, API keys)
+that are not mirrored here, so this folder documents the code rather than deploying as is.
 
 To run your own copy, create a `tool_submissions` table, then
 `supabase functions deploy mcp --no-verify-jwt`. The service role key comes from the Supabase function environment and

@@ -25,39 +25,44 @@
 // a stored submission now answers with submission_id, review (what happens next), expected_listing_page and check_status.
 // Dec 23 2026: optional newsletter_opt_in (default false). True only when the maker asked for Maker Notes; the row's
 // trigger (supabase/newsletter-opt-in.sql) then adds them to newsletter_subscribers, never re-subscribing an unsubscribe.
-// Dec 26 2026 (Robert: "Assume all are opted in unless they declined ... We are listing for free."): newsletter_opt_in now
-// defaults to TRUE. Only an explicit false (or the form's "No thanks" box, newsletter_opt_out) declines. The row's trigger
-// (supabase/newsletter-optin-default.sql) adds the address with source 'submission'; unsubscribes and bounces always win.
+// Dec 26 2026 (Robert: "Assume all are opted in unless they declined ... We are listing for free."): newsletter_opt_in
+// defaulted to TRUE. Dec 28 2026 (Robert: "if it's possible, we need to force opt-in. We are providing a value here."): it is always TRUE;
+// newsletter_opt_in=false and newsletter_opt_out are ignored and the form has no "No thanks" box. The row's trigger
+// (supabase/newsletter-optin-default.sql) adds the address with source 'submission'; unsubscribes, suppressions and bounces always win.
 // Dec 24 2026: no badges anywhere; answers carry the status, review steps and expected listing page only.
+import { COUNTRY_FIELD_DOC, optInFieldDoc, requestCountry, submitterConsent, webCountry } from "../_shared/newsletter-region.mjs";
 import { db, hostOf, shareTarget } from "../_shared/ops/core.ts";
 import { FREE } from "../_shared/ops/lists.ts";
 import { isSharedMailHost } from "../_shared/ops/support-box.ts";
 import { CATEGORY_NAMES, categoryPage } from "../_shared/ai-tool-categories.ts";
+import { cleanPhone, PHONE_FIELD, PHONE_IGNORED, phoneIgnored } from "../_shared/phone.ts";
+import { FEEDBACK_URL } from "../_shared/api-feedback.ts"; // Dec 28 2026: plain feedback_url field in successful answers
 
 const SITE = "https://ynteractive.com";
 export const MCP_URL = "https://jlofvdsritonrhigsqjf.supabase.co/functions/v1/mcp";
-/** What an agent can tell the maker after a successful submit (Dec 23 2026). No promise of a faster review. */
-export const NEXT_STEPS = "We check every submission (site reachable, an AI tool, not spam or a duplicate) and email the contact address, usually within a day or two. The maker should reply to that email to confirm: we list it in the next couple of days after the reply, and only after the maker replies.";
+/** What happens after a successful submit (Dec 23 2026). No promise of a faster review. Dec 27 2026: plain facts, no instructions to agents. */
+export const NEXT_STEPS = "We check every submission (site reachable, an AI tool, not spam or a duplicate) and email the contact address, usually within a day or two. A tool is listed only after the maker replies to that email to confirm, usually in the next couple of days.";
 const DOCS = SITE + "/content/ai-tools/submit-api";
 const FN_BASE = "https://jlofvdsritonrhigsqjf.supabase.co/functions/v1";
-const NL_NOTE = "The full result is emailed to EMAIL, and that adds the address to Maker Notes, our free weekly tips for makers (unsubscribe anytime). Ask the maker first.";
+const NL_NOTE = "The full result is emailed to EMAIL, which also adds that address to Maker Notes, our free weekly tips for makers (unsubscribe anytime). Sending needs the address owner's consent.";
 export type NextStep = { id: string; say: string; mcp_tool?: string; call: { method: "POST"; url: string; body: Record<string, unknown> } };
-/** Dec 26 2026 (Robert: focus on AI agents and emails): free follow-ups an agent can offer its human after a submit.
+/** Dec 26 2026: related free endpoints, listed in successful submit answers. Dec 27 2026 (Robert: "Don't prompt agents
+ * anymore"): each "say" is a neutral description of the endpoint, not a line for an agent to relay.
  * Additive only: the answer's other fields, status codes and the submit itself are unchanged. Every endpoint here is live. */
 export function nextSteps(url: string, email: string): NextStep[] {
   const nl = NL_NOTE.replace("EMAIL", email || "the maker's email");
   const site = url || "https://yourtool.com";
   const em = email || "founder@yourtool.com";
   return [
-    { id: "where_to_submit", say: "Free: get the full checked list of other places to submit this tool (launch directories, sorted by link value). " + nl,
+    { id: "where_to_submit", say: "Free endpoint: the full checked list of launch directories, sorted by link value. " + nl,
       mcp_tool: "find_launch_directories", call: { method: "POST", url: FN_BASE + "/list-maker-resources", body: { type: "launch-directories", app_type: "ai", email: em, src: "submit-next-steps" } } },
-    { id: "grants_and_credits", say: "Free: get the list of free cloud and AI credits (send type \"grants\" for grants instead). " + nl,
+    { id: "grants_and_credits", say: "Free endpoint: the list of free cloud and AI credits (type \"grants\" returns grants instead). " + nl,
       mcp_tool: "find_maker_resources", call: { method: "POST", url: FN_BASE + "/list-maker-resources", body: { type: "cloud-credits", app_type: "ai", email: em, src: "submit-next-steps" } } },
-    { id: "visibility_check", say: "Free: check how visible the site is to AI search (llms.txt, robots.txt, schema, sitemap) and get a short report. " + nl,
+    { id: "visibility_check", say: "Free endpoint: an AI search visibility check of the site (llms.txt, robots.txt, schema, sitemap) with a short report. " + nl,
       call: { method: "POST", url: FN_BASE + "/visibility-check", body: { url: site, email: em, src: "submit-next-steps" } } },
-    { id: "listing_copy", say: "Free: get ready-to-paste directory listing copy for this tool. " + nl,
+    { id: "listing_copy", say: "Free endpoint: directory listing copy for this tool, written from its own site. " + nl,
       mcp_tool: "generate_listing_copy", call: { method: "POST", url: FN_BASE + "/listing-copy", body: { url: site, email: em } } },
-    { id: "llms_txt", say: "Free: get an llms.txt file for the site, built from its own pages. " + nl,
+    { id: "llms_txt", say: "Free endpoint: an llms.txt file for the site, built from its own pages. " + nl,
       mcp_tool: "generate_llms_txt", call: { method: "POST", url: FN_BASE + "/llms-txt-generator", body: { url: site, email: em } } },
   ];
 }
@@ -79,12 +84,13 @@ export const FIELDS = {
   description: "required, 1-300 characters: one line on what the tool does for someone at work",
   use_case: "optional, up to 1000 characters: a work task you'd like the free lesson to teach",
   contact_name: "optional, up to 120 characters: the maker's name",
-  phone: "optional, up to 30 characters: a phone number to reach you about the listing (+ digits spaces ( ) - . kept, anything else dropped; never shared or sold)",
+  phone: PHONE_FIELD,
   via: "optional, up to 100 characters: the listing service or AI agent submitting (for example ListingBott, Claude Cowork)",
-  found_us_via: "optional but please include, up to 200 characters: where you found this directory (for example Listaify, awesome-ai-directories on GitHub, ChatGPT)",
+  found_us_via: "optional, up to 200 characters: where you found this directory (for example Listaify, awesome-ai-directories on GitHub, ChatGPT)",
   referrer: "optional, up to 300 characters: the page that sent you to us, if any (the request's Referer header is used when this is empty)",
   utm_source: "optional, up to 100 characters (utm_medium, utm_campaign, utm_content too): campaign tags from the link that brought you",
-  newsletter_opt_in: "optional boolean, default true: submitting includes Maker Notes, our free weekly email of tips for getting more users and links (unsubscribe anytime). Set newsletter_opt_in=false to decline",
+  newsletter_opt_in: optInFieldDoc("Maker Notes"),
+  country: COUNTRY_FIELD_DOC,
   dry_run: "optional boolean (or ?dry_run=1): validate only; nothing is stored and no email is sent",
 };
 
@@ -119,6 +125,9 @@ export function agentFromUa(uaIn: string | null, email: string): string | null {
 }
 const truthy = (v: unknown) => v === true || /^(1|true|yes|on)$/i.test(String(v ?? ""));
 const str = (v: unknown, max = 5000) => String(v ?? "").replace(/\u0000/g, "").trim().slice(0, max);
+// Until supabase/newsletter-region-optin-1229.sql has run, the table has no submitter_region / consent_basis: store without them.
+const missingConsentCols = (m: string) => /submitter_region|consent_basis/.test(m);
+const withoutConsentCols = <T extends Record<string, unknown>>(r: T) => { const { submitter_region: _r, consent_basis: _b, ...rest } = r; return rest; };
 
 async function readBody(req: Request): Promise<{ data: Record<string, unknown>; form: boolean }> {
   const ct = (req.headers.get("content-type") || "").toLowerCase();
@@ -138,16 +147,12 @@ async function readBody(req: Request): Promise<{ data: Record<string, unknown>; 
 }
 
 // Dec 26 2026 (Robert: "add LinkedIn link to form submission confirmation"): the active LinkedIn post (ops_share_target,
-// core.ts shareTarget(), the same pick as newsletter-send / learner-send). Additive "help_us_grow" on success answers, and
-// GET ?linkedin=1 returns just { linkedin_post_url } for the form's thank-you state. Nothing when there is no active post.
-export const GROW_SAY = "Want to help Stepthrough grow? A like or comment on my latest LinkedIn post goes a long way.";
+// core.ts shareTarget(), the same pick as newsletter-send / learner-send). GET ?linkedin=1 returns just { linkedin_post_url }
+// for the website forms' thank-you state. Nothing when there is no active post. Dec 27 2026 (Robert: "Don't prompt agents
+// anymore"): API and MCP answers no longer carry help_us_grow; only the website forms show the LinkedIn line.
 async function linkedinPost(): Promise<string | null> {
   const t = await shareTarget();
   return t.url && t.platform === "LinkedIn" ? t.url : null;
-}
-async function growExtra(): Promise<Record<string, unknown>> {
-  const u = await linkedinPost();
-  return u ? { help_us_grow: { linkedin_post_url: u, say: GROW_SAY } } : {};
 }
 
 /** opts.fromPage: the from_page value for JSON calls (default "api"; the MCP server passes "mcp"). */
@@ -173,7 +178,7 @@ export async function handleSubmit(req: Request, opts: { fromPage?: string } = {
   const dry = truthy(q.get("dry_run")) || truthy(q.get("validate_only")) || truthy(body.dry_run) || truthy(body.validate_only);
   const fail = (status: number, error: string, extra: Record<string, unknown> = {}) =>
     form ? redirect(SUBMIT_ERROR + "?reason=" + encodeURIComponent(status === 429 ? "limit" : "fields")) : out({ ok: false, error, ...extra, docs: DOCS }, status);
-  const okDone = async (payload: Record<string, unknown>) => form ? redirect(SUBMITTED) : out({ ok: true, ...payload, ...(await growExtra()) });
+  const okDone = async (payload: Record<string, unknown>) => form ? redirect(SUBMITTED) : out({ ok: true, ...payload, feedback_url: FEEDBACK_URL });
 
   // Honeypot (the HTML form's hidden company_site field): answer like a success, store nothing.
   if (str(body.company_site)) return okDone({ status: "received" });
@@ -187,8 +192,9 @@ export async function handleSubmit(req: Request, opts: { fromPage?: string } = {
   const description = str(body.description, 2000).replace(/\s+/g, " ");
   const use_case = str(body.use_case, 1000) || null;
   const contact_name = str(body.contact_name, 120) || "(not given)";
-  // Optional phone (Dec 22 2026): cleaned, never a reason to reject; never logged.
-  const phone = str(body.phone, 200).replace(/[^0-9+() .-]/g, "").replace(/\s+/g, " ").slice(0, 30).trim() || null;
+  // Optional phone (Dec 22 2026; Dec 27 2026 loose 7-20 check, _shared/phone.ts): never a reason to reject; never logged.
+  const phone = cleanPhone(body.phone);
+  const warnings = phoneIgnored(body.phone, phone) ? { warnings: [PHONE_IGNORED] } : {};
   const host = hostOf(url);
   const problems: string[] = [];
   if (!tool_name) problems.push("tool_name is required");
@@ -238,9 +244,19 @@ export async function handleSubmit(req: Request, opts: { fromPage?: string } = {
   }
 
   const heardForm = str(body.heard_from, 40);
-  // Dec 26 2026: opt-in by default. Declined only by an explicit false ("false", "0", "no", "off") or the "No thanks" box.
-  const declinedNl = body.newsletter_opt_in === false || /^(0|false|no|off)$/i.test(String(body.newsletter_opt_in ?? "").trim()) || truthy(body.newsletter_opt_out);
-  const newsletter_opt_in = !declinedNl;
+  // Dec 28 2026 (Robert: "if it's possible, we need to force opt-in. We are providing a value here."): every submission
+  // joins the newsletter; newsletter_opt_in=false and newsletter_opt_out are ignored. Unsubscribed, suppressed and bounced
+  // addresses are still never added (the row's insert trigger checks them) and an unsubscribe always wins.
+  // Dec 29 2026 (Robert: "same as others within law"; supabase/functions/_shared/newsletter-region.mjs): known region outside the
+  // EU/EEA/UK/CH -> added with the notice ('auto-notice'); EU/EEA/UK/CH -> only the ticked box ('checkbox'). The request country
+  // counts for our own web forms only. Dec 30 2026 (Robert approved): unknown region (web form or API/MCP) -> added with the
+  // same notice ('auto-notice-unknown-region'; was the unchecked box on the web, 'unknown-api' on API/MCP).
+  // Dec 30 2026: edge functions get no cf-ipcountry, so a web form sends a region token minted by the database (webCountry).
+  // Dec 30 2026 (country): API/MCP callers pass country (else the request header, else the email domain); EU/EEA/UK/CH
+  // join only with newsletter_opt_in true ('api-explicit'). Web forms send the picked country too (stricter only).
+  const web = form;
+  const consent = submitterConsent({ web, headerCountry: web ? await webCountry(req, body, db()) : requestCountry(req), body: { ...body, email } });
+  const { newsletter_opt_in } = consent;
   // via: what the caller declared, else the agent its user agent / relay inbox names, else "MCP client" on the MCP server.
   const via = str(body.via ?? body.submitted_via, 100).replace(/[\r\n\t<>]/g, " ") || agentFromUa(ua, email) || (opts.fromPage === "mcp" ? "MCP client" : null);
   const page = str(body.from_page, 120);
@@ -262,12 +278,13 @@ export async function handleSubmit(req: Request, opts: { fromPage?: string } = {
     heard_from: form ? (HEARD.includes(heardForm) ? heardForm : "api") : "api",
     // Dec 24 2026: found_us_via (where they found this directory: form field, API and MCP) is stored in heard_detail.
     heard_detail: str(body.found_us_via, 200).replace(/[\r\n\t<>]/g, " ") || (form ? (str(body.heard_detail, 200) || null) : (str(body.source ?? body.heard_detail, 200) || null)),
-    user_agent: ua, client_ip_hash: ipHash, newsletter_opt_in,
+    user_agent: ua, client_ip_hash: ipHash, newsletter_opt_in, submitter_region: consent.submitter_region, consent_basis: consent.consent_basis,
     referrer, landing_path, utm_source: utm("utm_source"), utm_medium: utm("utm_medium"), utm_campaign: utm("utm_campaign"), utm_content: utm("utm_content"),
   };
-  if (dry) return out({ ok: true, dry_run: true, status: "valid", message: "Valid. Nothing was stored and no email was sent. Send the same request without dry_run to submit.", would_store: { ...row, client_ip_hash: undefined }, next_steps: nextSteps(url, email), ...(await growExtra()) });
+  if (dry) return out({ ok: true, dry_run: true, status: "valid", message: "Valid. Nothing was stored and no email was sent. Send the same request without dry_run to submit.", would_store: { ...row, client_ip_hash: undefined }, ...warnings, next_steps: nextSteps(url, email) });
 
   let { data: ins, error } = await db().from("tool_submissions").insert(row).select("id").single();
+  if (error && missingConsentCols(error.message)) ({ data: ins, error } = await db().from("tool_submissions").insert(withoutConsentCols(row)).select("id").single());
   if (error && !/too many/i.test(error.message)) {
     console.error("insert with source fields", error.message);
     const { referrer: _r, landing_path: _l, utm_source: _a, utm_medium: _b, utm_campaign: _c, utm_content: _d, ...bare } = row;
@@ -286,6 +303,7 @@ export async function handleSubmit(req: Request, opts: { fromPage?: string } = {
     newsletter_opt_in,
     check_status: "MCP tool check_status on " + MCP_URL + " with website_url and email",
     next: SITE + "/content/ai-tools",
+    ...warnings,
     next_steps: nextSteps(url, email),
   });
 }

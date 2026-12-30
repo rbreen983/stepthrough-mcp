@@ -151,3 +151,71 @@ export const RESOURCE_TYPES = [
 export const TYPE_BY_ID = Object.fromEntries(RESOURCE_TYPES.map((t) => [t.type, t]));
 export const TYPE_IDS = RESOURCE_TYPES.map((t) => t.type);
 export const pagePath = (t) => `${TOOLS_PATH}/${t.slug}`;
+
+// ---- Audience lists (Dec 27 2026, Robert: "two types? Get listed, and get the list? All getting email?").
+// Every maker audience has two paths: GET LISTED (its /content/<x>/submit form + submit API) and GET THE LIST (a checked,
+// dated list of places to list that kind of product; preview without an email, the full list by email + Maker Notes).
+// No new data: an audience list is built from the existing maker_resources rows by the rules below, so a reload of the
+// JSON datasets (scripts/maker-resources-load.mjs) keeps it current. mode 'app_type' = the /tools/where-to-submit list
+// filtered by app type; mode 'match' = rows from AUDIENCE_SOURCE_TYPES whose category or name says they are made for
+// that product (deduped), then, when general is true, launch directories that take any app. A 'match' page ships only
+// with MIN_PUBLISH+ entries (content/maker-audiences-stats.json, from scripts/maker-audiences-stats.mjs); the API and MCP
+// answer for every audience. AI consultants have no list yet: only one checked place in the data (Clutch), so none is
+// shown rather than padding it.
+export const AUDIENCE_SOURCE_TYPES = ['launch-directories', 'integration-marketplaces', 'awesome-lists', 'communities', 'newsletters-podcasts'];
+export const AUDIENCES = [
+  { id: 'ai-tools', mode: 'app_type', app_type: 'ai', label: 'AI tools', lower: 'AI tools',  noun: 'places to submit an AI tool', source: 'list-ai-tools',
+    submitPath: '/content/ai-tools/submit', listPath: '/tools/where-to-submit?app_type=ai', listLabel: 'Where to submit your AI tool' },
+  { id: 'saas', mode: 'app_type', app_type: 'saas', label: 'SaaS and web apps', lower: 'SaaS and web apps',  noun: 'places to submit a SaaS', source: 'list-saas',
+    submitPath: '/content/saas/submit', listPath: '/tools/where-to-submit?app_type=saas', listLabel: 'Where to submit your SaaS' },
+  { id: 'mcp-servers', mode: 'match', slug: 'where-to-list-mcp-servers', general: false, label: 'MCP servers and AI agents', lower: 'MCP servers and AI agents',  noun: 'places to list an MCP server or agent', source: 'list-mcp-servers',
+    submitPath: '/content/mcp-servers/submit', listLabel: 'Where to list your MCP server or AI agent',
+    category: /\bmcp\b|model context|ai agents?\b|agent store|assistant connectors/i, name: /\bmcp\b|glama|smithery|pulsemcp|connectors directory/i,
+    title: 'Where to List Your MCP Server or AI Agent: Free Checked List | Ynteractive',
+    h1: 'Where to list your MCP server or AI agent',
+    description: 'MCP registries, MCP directories, AI agent directories and GitHub awesome lists that take MCP servers and agents: cost, link type, Ahrefs DR and how to submit, checked and dated.',
+    intro: 'MCP registries and directories, AI agent directories and GitHub awesome lists for MCP servers, each checked and dated: what it costs, how to submit, the link type and Ahrefs Domain Rating where we have it. See the top 10 here and get the full list by email.' },
+  { id: 'browser-extensions', mode: 'match', slug: 'where-to-list-browser-extensions', general: true, label: 'Browser extensions', lower: 'browser extensions',  noun: 'places to list a browser extension', source: 'list-browser-extensions',
+    submitPath: '/content/browser-extensions/submit', listLabel: 'Where to list your browser extension',
+    category: /browser extension|extension store|add-?ons/i, name: /chrome web store|add-?ons|browser extension|safari extension/i,
+    title: 'Where to List Your Browser Extension: Free Checked List | Ynteractive',
+    h1: 'Where to list your browser extension',
+    description: 'The browser extension stores (Chrome, Edge, Firefox) first, then launch directories that take any product: cost, link type, Ahrefs DR and how to submit, checked and dated.',
+    intro: 'The extension stores come first, then launch directories and listing sites that take any product, extensions included. Each one is checked and dated: cost, how to submit, link type and Ahrefs Domain Rating. See the top 10 here and get the full list by email.' },
+  { id: 'mobile-apps', mode: 'match', slug: 'where-to-list-mobile-apps', general: false, app_type: 'mobile', label: 'Mobile and desktop apps', lower: 'mobile and desktop apps',  noun: 'places to list a mobile or desktop app', source: 'list-mobile-apps',
+    submitPath: '/content/mobile-apps/submit', listLabel: 'Where to list your mobile app',
+    category: /mobile|desktop app|\bios\b|android|mac app/i, name: /^(apple app store|mac app store|google play|microsoft store)/i,
+    title: 'Where to List Your Mobile or Desktop App: Free Checked List | Ynteractive',
+    h1: 'Where to list your mobile or desktop app',
+    description: 'App stores, software download sites, GitHub awesome lists, communities and newsletters for iOS, Android, Mac and Windows apps: cost and how to submit, checked and dated.',
+    intro: 'App stores, software download sites, GitHub awesome lists, maker threads and newsletters that take iOS, Android, Mac and Windows apps, each checked and dated. See the top 10 here and get the full list by email.' },
+  { id: 'gpts-and-skills', mode: 'match', slug: 'where-to-list-gpts-and-skills', general: false, label: 'Custom GPTs and agent skills', lower: 'custom GPTs and agent skills',  noun: 'places to list a GPT or skill', source: 'list-gpts-and-skills',
+    submitPath: '/content/gpts-and-skills/submit', listLabel: 'Where to list your GPT or skill',
+    category: /gpt|skill|agent store|ai plugin/i, name: /gpt|skill|coze|dify|chatgpt apps/i,
+    title: 'Where to List Your Custom GPT or Agent Skill: Free Checked List | Ynteractive',
+    h1: 'Where to list your custom GPT or agent skill',
+    description: 'GPT directories, agent stores and GitHub awesome lists for custom GPTs and Claude or agent skills: cost and how to submit, checked and dated.',
+    intro: 'GPT directories, agent stores and GitHub awesome lists that take custom GPTs and agent skills, each checked and dated. See the top matches here and get the full list by email.' },
+];
+export const AUDIENCE_BY_ID = Object.fromEntries(AUDIENCES.map((a) => [a.id, a]));
+export const AUDIENCE_IDS = AUDIENCES.map((a) => a.id);
+/** Where an audience's list lives on the site (mode 'match': its own /tools page; 'app_type': where-to-submit preset). */
+export const audiencePath = (a) => a.listPath || `${TOOLS_PATH}/${a.slug}`;
+
+const audKey = (r) => { try { const u = new URL(r.action_url || r.url); return (u.host.replace(/^www\./, '') + u.pathname.replace(/\/+$/, '')).toLowerCase(); } catch { return String(r.url).toLowerCase(); } };
+const audName = (r) => String(r.name).toLowerCase().replace(/\s*\(.*?\)\s*/g, ' ').trim();
+/** Is this row made for the audience? */
+export function audienceMatch(a, r) {
+  if (a.app_type && (r.app_types || []).includes(a.app_type)) return true;
+  return (!!a.category && a.category.test(r.category || '')) || (!!a.name && a.name.test(r.name || ''));
+}
+/** rowsByType: { [resource_type]: rows[] }. Returns { specific, general } for a 'match' audience, deduped by submit URL and
+ * name (launch-directories first: it carries Ahrefs DR and the checked link type). general = launch directories that take
+ * any app, only when the audience has general: true. */
+export function audienceRows(a, rowsByType) {
+  const seenK = new Set(), seenN = new Set(), specific = [], general = [];
+  const add = (list, r) => { const k = audKey(r), n = audName(r); if (seenK.has(k) || seenN.has(n)) return; seenK.add(k); seenN.add(n); list.push(r); };
+  for (const t of AUDIENCE_SOURCE_TYPES) for (const r of rowsByType[t] || []) if (audienceMatch(a, r)) add(specific, r);
+  if (a.general) for (const r of rowsByType['launch-directories'] || []) if ((r.app_types || []).includes('general')) add(general, r);
+  return { specific, general };
+}
