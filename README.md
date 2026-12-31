@@ -1,6 +1,6 @@
 # Stepthrough MCP server: AI tools directory + free maker and AI data
 
-**To submit an AI tool, MCP server or automation template, connect `https://ynteractive.com/mcp?set=submit`** (12 tools).
+**To submit an AI tool, MCP server or automation template, connect `https://ynteractive.com/mcp?set=submit`** (14 tools).
 
 ## Tool sets
 
@@ -9,11 +9,11 @@ The same server serves focused sets by query string. Each is its own MCP Registr
 
 | Set | URL | Tools | Registry name |
 | --- | --- | --- | --- |
-| submit | `https://ynteractive.com/mcp?set=submit` | 12: `submit_tool`, `submit_mcp_server`, `submit_automation_template`, `check_status`, `list_categories`, `search_ai_tools`, `match_directories`, `check_launch_readiness`, `find_launch_directories`, `generate_listing_copy`, `generate_llms_txt`, `request_feature` | `io.github.rbreen983/stepthrough-mcp` (2.0.0+) |
-| data | `https://ynteractive.com/mcp?set=data` | 24: directory and market data, launch-directory data, AI visibility, `request_api_key` | `io.github.rbreen983/stepthrough-data-mcp` |
+| submit | `https://ynteractive.com/mcp?set=submit` | 14: `submit_tool`, `submit_mcp_server`, `submit_automation_template`, `submit_ai_newsletter_podcast`, `submit_guest_post_site`, `check_status`, `list_categories`, `search_ai_tools`, `match_directories`, `check_launch_readiness`, `find_launch_directories`, `generate_listing_copy`, `generate_llms_txt`, `request_feature` | `io.github.rbreen983/stepthrough-mcp` (2.0.0+) |
+| data | `https://ynteractive.com/mcp?set=data` | 26: directory and market data, launch-directory data, AI newsletters and guest post sites, AI visibility, `request_api_key` | `io.github.rbreen983/stepthrough-data-mcp` |
 | prices | `https://ynteractive.com/mcp?set=prices` | 16: GPU and LLM API prices, startup credits and grants, AI data centers, open-source AI | `io.github.rbreen983/stepthrough-prices-mcp` |
 | careers | `https://ynteractive.com/mcp?set=careers` | 19: AI jobs, training, events and speakers, prompt and agent templates, AI creators | `io.github.rbreen983/stepthrough-careers-mcp` |
-| all | `https://ynteractive.com/mcp` | 70: every tool below (unchanged; existing configs keep working) | |
+| all | `https://ynteractive.com/mcp` | 74: every tool below (unchanged; existing configs keep working) | |
 
 A tool called on a set it is not in returns a JSON-RPC error (-32602) that names the set it is on. `tools/list` on any
 set is the live list.
