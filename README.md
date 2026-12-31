@@ -1,5 +1,7 @@
 # Stepthrough MCP server: AI tools directory + free maker and AI data
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-rbreen983-stepthrough-mcp-2e473206/badge.svg)](https://www.tensorblock.co/mcp/servers/github-rbreen983-stepthrough-mcp-2e473206)
+
 **To submit an AI tool, MCP server or automation template, connect `https://ynteractive.com/mcp?set=submit`** (14 tools).
 
 ## Tool sets
